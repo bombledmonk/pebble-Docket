@@ -4,12 +4,32 @@
 // ============================================================================
 
 var DAY_NAMES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+var MONTH_NAMES = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
 function extractTextProp(prop) {
   if (!prop) return '';
   if (prop.longText && prop.longText.text) return prop.longText.text;
   if (prop.shortText && prop.shortText.text) return prop.shortText.text;
   return '';
+}
+
+function cleanDescriptionText(raw) {
+  if (!raw) return '';
+  return raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 function extractTimestampMs(prop) {
@@ -37,6 +57,7 @@ function selectUpcomingEvents(instances, nowDate, filterText, limit) {
       continue;
     }
     var location = extractTextProp(props.location);
+    var description = cleanDescriptionText(extractTextProp(props.description));
     var calName = extractTextProp(props.calendar);
     if (filterLower && calName.toLowerCase().indexOf(filterLower) === -1) {
       continue;
@@ -58,7 +79,9 @@ function selectUpcomingEvents(instances, nowDate, filterText, limit) {
       end: new Date(endMs),
       allDay: allDay,
       title: title,
-      location: location
+      location: location,
+      calendar: calName,
+      description: description
     });
   }
 
@@ -155,9 +178,21 @@ function formatEventRange(evt, nowDate, use24h) {
   return formatShortClockTime(evt.start, use24h) + ' - ' + formatShortClockTime(evt.end, use24h);
 }
 
+function formatEventDetailWhen(evt, nowDate, use24h) {
+  if (!evt) return '';
+  var datePart = DAY_NAMES[evt.start.getDay()] + ', ' +
+                 MONTH_NAMES[evt.start.getMonth()] + ' ' +
+                 evt.start.getDate();
+  if (evt.allDay) {
+    return datePart + '\nALL DAY';
+  }
+  return datePart + '\n' + formatClockTime(evt.start, use24h) + ' - ' + formatClockTime(evt.end, use24h);
+}
+
 module.exports = {
   selectNextEvent: selectNextEvent,
   selectUpcomingEvents: selectUpcomingEvents,
   formatEventTimeLabel: formatEventTimeLabel,
-  formatEventRange: formatEventRange
+  formatEventRange: formatEventRange,
+  formatEventDetailWhen: formatEventDetailWhen
 };

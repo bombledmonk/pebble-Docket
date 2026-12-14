@@ -17,6 +17,7 @@ var STORAGE_KEY = 'docket_touch_phone_settings_v1';
 var calendarSub = null;
 var phoneStateSub = null;
 var latestPluginInstances = null;
+var latestUpcomingEvents = [];
 
 function loadPhoneSettings() {
   var defaults = {
@@ -341,25 +342,55 @@ function startPhoneStateSubscription() {
 }
 
 // ----------------------------------------------------------------------------
-// Native Phone Calendar Plugin (calendar/event — top 3 upcoming events)
+// Native Phone Calendar Plugin (calendar/event — top 3 upcoming events + detail)
 // ----------------------------------------------------------------------------
+function sendEventDetail(index) {
+  var settings = loadPhoneSettings();
+  var use24h = settings.Calendar24h === '24';
+  var now = new Date();
+  if (latestPluginInstances !== null) {
+    latestUpcomingEvents = calendar.selectUpcomingEvents(latestPluginInstances, now, settings.CalendarFilter, 3);
+  }
+  var evt = (index >= 0 && index < latestUpcomingEvents.length) ? latestUpcomingEvents[index] : null;
+  if (!evt) return;
+
+  sendToWatch({
+    DetailIndex: index,
+    DetailTitle: (evt.title || 'Busy').slice(0, 84),
+    DetailWhen: calendar.formatEventDetailWhen(evt, now, use24h).slice(0, 48),
+    DetailLocation: (evt.location || '').slice(0, 72),
+    DetailCalendar: (evt.calendar || '').slice(0, 40),
+    DetailDesc: (evt.description || '').slice(0, 280)
+  });
+}
+
 function pushNextFromPluginInstances(instances) {
   var settings = loadPhoneSettings();
   var use24h = settings.Calendar24h === '24';
   var now = new Date();
   var events = calendar.selectUpcomingEvents(instances, now, settings.CalendarFilter, 3);
+  latestUpcomingEvents = events;
 
   if (events.length > 0) {
-    sendToWatch({
-      CalendarTime: calendar.formatEventTimeLabel(events[0], now, use24h),
-      CalendarTitle: events[0].title.slice(0, 44),
-      CalendarRange: calendar.formatEventRange(events[0], now, use24h),
-      CalendarLocation: (events[0].location || '').slice(0, 32),
-      Cal2Time: events[1] ? calendar.formatEventTimeLabel(events[1], now, use24h) : '',
-      Cal2Title: events[1] ? events[1].title.slice(0, 34) : '',
-      Cal3Time: events[2] ? calendar.formatEventTimeLabel(events[2], now, use24h) : '',
-      Cal3Title: events[2] ? events[2].title.slice(0, 34) : ''
-    });
+    Pebble.sendAppMessage(
+      {
+        CalendarTime: calendar.formatEventTimeLabel(events[0], now, use24h),
+        CalendarTitle: events[0].title.slice(0, 44),
+        CalendarRange: calendar.formatEventRange(events[0], now, use24h),
+        CalendarLocation: (events[0].location || '').slice(0, 32),
+        Cal2Time: events[1] ? calendar.formatEventTimeLabel(events[1], now, use24h) : '',
+        Cal2Title: events[1] ? events[1].title.slice(0, 34) : '',
+        Cal3Time: events[2] ? calendar.formatEventTimeLabel(events[2], now, use24h) : '',
+        Cal3Title: events[2] ? events[2].title.slice(0, 34) : ''
+      },
+      function () {
+        // Pre-warm Event #0 detail so tapping the next meeting opens immediately
+        sendEventDetail(0);
+      },
+      function (err) {
+        console.log('AppMessage failed:', JSON.stringify(err));
+      }
+    );
   } else {
     sendToWatch({
       CalendarTime: 'CLEAR',
@@ -394,7 +425,7 @@ function startPhoneCalendarSubscription() {
     calendarSub = Pebble.subscribeToSource({
       category: 'calendar',
       item: 'event',
-      properties: ['name', 'location', 'starts_at', 'ends_at', 'all_day', 'calendar'],
+      properties: ['name', 'location', 'description', 'starts_at', 'ends_at', 'all_day', 'calendar'],
       onData: function (envelope) {
         latestPluginInstances = (envelope && envelope.instances) ? envelope.instances : [];
         pushNextFromPluginInstances(latestPluginInstances);
@@ -483,7 +514,11 @@ Pebble.addEventListener('ready', function () {
 });
 
 Pebble.addEventListener('appmessage', function (e) {
-  if (e.payload && e.payload.RequestRefresh) {
+  if (!e || !e.payload) return;
+  if (e.payload.RequestRefresh) {
     refreshAll();
+  }
+  if (e.payload.RequestEventDetail !== undefined) {
+    sendEventDetail(parseInt(e.payload.RequestEventDetail, 10) || 0);
   }
 });

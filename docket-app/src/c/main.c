@@ -24,6 +24,9 @@
 #define OVERLAY_TIMEOUT_MS 10000
 #define TAP_MAX_DRAG_PX    28
 #define SWIPE_MIN_PX       35
+#define AGENDA_MAX_EVENTS  3
+#define DETAIL_HEADER_H    24
+#define DETAIL_VIEW_H      (SCREEN_H - DETAIL_HEADER_H)
 
 // Weather icon codes sent from PebbleKit JS
 typedef enum {
@@ -66,6 +69,15 @@ typedef struct {
   int rain;
   int icon;
 } HourlyPoint;
+
+typedef struct {
+  bool loaded;
+  char title[88];
+  char when[52];
+  char location[76];
+  char calendar[44];
+  char desc[288];
+} EventDetail;
 
 // Persistent storage keys
 enum {
@@ -219,6 +231,24 @@ static TextLayer *s_slot_layers[SLOT_COUNT];
 static TextLayer *s_cal_time_layer;
 static TextLayer *s_cal_title_layer;
 
+// Scrollable Single-Event Detail Window
+static Window *s_detail_window;
+static Layer *s_detail_header_layer;
+static ScrollLayer *s_detail_scroll_layer;
+static Layer *s_detail_content_layer;
+static Layer *s_detail_scrollbar_layer;
+static int s_detail_index             = 0;
+static int s_detail_content_h         = DETAIL_VIEW_H;
+static bool s_detail_visible          = false;
+static bool s_detail_touch_subscribed = false;
+static bool s_detail_touch_down       = false;
+static bool s_detail_dragging         = false;
+static int16_t s_detail_touch_start_x = 0;
+static int16_t s_detail_touch_start_y = 0;
+static int16_t s_detail_touch_last_y  = 0;
+
+static EventDetail s_event_details[AGENDA_MAX_EVENTS];
+
 // State text buffers
 static char s_time_buf[8]             = "00:00";
 static char s_date_buf[20]            = "FRI, DEC 11";
@@ -292,6 +322,8 @@ static int16_t s_touch_down_y         = 0;
 // Forward declarations
 static void close_overlay(bool haptic);
 static void open_overlay(OverlayType type, bool haptic);
+static void open_event_detail(int index);
+static void refresh_detail_layout(void);
 
 // ----------------------------------------------------------------------------
 // Helpers
@@ -310,6 +342,14 @@ static void request_phone_refresh(void) {
   DictionaryIterator *iter = NULL;
   if (app_message_outbox_begin(&iter) == APP_MSG_OK && iter != NULL) {
     dict_write_uint8(iter, MESSAGE_KEY_RequestRefresh, 1);
+    app_message_outbox_send();
+  }
+}
+
+static void request_event_detail(int index) {
+  DictionaryIterator *iter = NULL;
+  if (app_message_outbox_begin(&iter) == APP_MSG_OK && iter != NULL) {
+    dict_write_int32(iter, MESSAGE_KEY_RequestEventDetail, index);
     app_message_outbox_send();
   }
 }
@@ -545,6 +585,9 @@ static void refresh_all_slots(void) {
   if (s_canvas_layer)  layer_mark_dirty(s_canvas_layer);
   if (s_overlay_layer && s_active_overlay != OVERLAY_NONE) {
     layer_mark_dirty(s_overlay_layer);
+  }
+  if (s_detail_header_layer) {
+    layer_mark_dirty(s_detail_header_layer);
   }
 }
 
@@ -1120,6 +1163,10 @@ static void draw_agenda_overlay(GContext *ctx) {
   GFont f18 = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   GFont f14 = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
 
+  bool has_ev1 = (strcmp(s_cal_time_buf, "CLEAR") != 0 &&
+                  strcmp(s_cal_time_buf, "CALENDAR") != 0 &&
+                  strcmp(s_cal_time_buf, "CALENDAR PERM") != 0);
+
   graphics_context_set_fill_color(ctx, s_theme.card_bg);
   graphics_fill_rect(ctx, GRect(PAD_X, 29, SCREEN_W - PAD_X * 2, 95), 4, GCornersAll);
   graphics_context_set_fill_color(ctx, s_theme.cal_accent);
@@ -1127,8 +1174,14 @@ static void draw_agenda_overlay(GContext *ctx) {
 
   const char *time_hdr = (s_cal_range_buf[0] != '\0') ? s_cal_range_buf : s_cal_time_buf;
   graphics_context_set_text_color(ctx, s_theme.sun);
-  graphics_draw_text(ctx, time_hdr, f18, GRect(PAD_X + 10, 31, SCREEN_W - PAD_X * 2 - 14, 22),
+  graphics_draw_text(ctx, time_hdr, f18, GRect(PAD_X + 10, 31, SCREEN_W - PAD_X * 2 - 26, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+  if (has_ev1) {
+    graphics_context_set_text_color(ctx, s_theme.text_muted);
+    graphics_draw_text(ctx, ">", f18, GRect(SCREEN_W - PAD_X - 18, 31, 14, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  }
 
   int title_h = (s_cal_loc_buf[0] != '\0') ? 48 : 66;
   graphics_context_set_text_color(ctx, s_theme.card_title);
@@ -1143,10 +1196,13 @@ static void draw_agenda_overlay(GContext *ctx) {
 
   if (s_cal2_title_buf[0] != '\0') {
     graphics_context_set_text_color(ctx, s_theme.sun);
-    graphics_draw_text(ctx, s_cal2_time_buf, f14, GRect(PAD_X + 4, 130, SCREEN_W - PAD_X * 2 - 8, 18),
+    graphics_draw_text(ctx, s_cal2_time_buf, f14, GRect(PAD_X + 4, 130, SCREEN_W - PAD_X * 2 - 22, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, s_theme.text_muted);
+    graphics_draw_text(ctx, ">", f18, GRect(SCREEN_W - PAD_X - 16, 138, 14, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
     graphics_context_set_text_color(ctx, s_theme.text_main);
-    graphics_draw_text(ctx, s_cal2_title_buf, f18, GRect(PAD_X + 4, 146, SCREEN_W - PAD_X * 2 - 8, 22),
+    graphics_draw_text(ctx, s_cal2_title_buf, f18, GRect(PAD_X + 4, 146, SCREEN_W - PAD_X * 2 - 20, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   } else {
     graphics_context_set_text_color(ctx, s_theme.text_muted);
@@ -1160,10 +1216,13 @@ static void draw_agenda_overlay(GContext *ctx) {
     graphics_draw_line(ctx, GPoint(PAD_X, 175), GPoint(SCREEN_W - PAD_X, 175));
 
     graphics_context_set_text_color(ctx, s_theme.sun);
-    graphics_draw_text(ctx, s_cal3_time_buf, f14, GRect(PAD_X + 4, 179, SCREEN_W - PAD_X * 2 - 8, 18),
+    graphics_draw_text(ctx, s_cal3_time_buf, f14, GRect(PAD_X + 4, 179, SCREEN_W - PAD_X * 2 - 22, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, s_theme.text_muted);
+    graphics_draw_text(ctx, ">", f18, GRect(SCREEN_W - PAD_X - 16, 187, 14, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
     graphics_context_set_text_color(ctx, s_theme.text_main);
-    graphics_draw_text(ctx, s_cal3_title_buf, f18, GRect(PAD_X + 4, 195, SCREEN_W - PAD_X * 2 - 8, 22),
+    graphics_draw_text(ctx, s_cal3_title_buf, f18, GRect(PAD_X + 4, 195, SCREEN_W - PAD_X * 2 - 20, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
 }
@@ -1284,16 +1343,48 @@ static void touch_handler(const TouchEvent *event, void *context) {
     return;
   }
 
-  // Tap while overlay is open -> return to main clock
+  // Tap while overlay is open
+  int tx = (int)event->x;
+  int ty = (int)event->y;
+
+  if (s_active_overlay == OVERLAY_AGENDA) {
+    if (ty <= 26) {
+      close_overlay(true);
+      return;
+    }
+    bool has_ev1 = (strcmp(s_cal_time_buf, "CLEAR") != 0 &&
+                    strcmp(s_cal_time_buf, "CALENDAR") != 0 &&
+                    strcmp(s_cal_time_buf, "CALENDAR PERM") != 0);
+    if (ty <= 126) {
+      if (has_ev1) {
+        open_event_detail(0);
+      } else {
+        close_overlay(true);
+      }
+      return;
+    }
+    if (ty <= 175) {
+      if (s_cal2_title_buf[0] != '\0') {
+        open_event_detail(1);
+      } else {
+        close_overlay(true);
+      }
+      return;
+    }
+    if (s_cal3_title_buf[0] != '\0') {
+      open_event_detail(2);
+    } else {
+      close_overlay(true);
+    }
+    return;
+  }
+
   if (s_active_overlay != OVERLAY_NONE) {
     close_overlay(true);
     return;
   }
 
   // Main clock tap zones (clock & top bar y < 80 stay neutral to prevent accidental opens)
-  int tx = (int)event->x;
-  int ty = (int)event->y;
-
   if (ty >= 166) {
     open_overlay(OVERLAY_AGENDA, true);
   } else if (ty >= 80 && ty < 140 && tx < 100) {
@@ -1301,6 +1392,389 @@ static void touch_handler(const TouchEvent *event, void *context) {
   } else if (ty >= 80 && ty < 166) {
     open_overlay(OVERLAY_HEALTH, true);
   }
+}
+
+// ----------------------------------------------------------------------------
+// Scrollable Single-Event Detail Window
+// ----------------------------------------------------------------------------
+static const char *detail_get_title(int idx) {
+  if (idx >= 0 && idx < AGENDA_MAX_EVENTS && s_event_details[idx].loaded &&
+      s_event_details[idx].title[0] != '\0') {
+    return s_event_details[idx].title;
+  }
+  if (idx == 0) return s_cal_title_buf;
+  if (idx == 1) return s_cal2_title_buf;
+  if (idx == 2) return s_cal3_title_buf;
+  return "";
+}
+
+static const char *detail_get_when(int idx) {
+  if (idx >= 0 && idx < AGENDA_MAX_EVENTS && s_event_details[idx].loaded &&
+      s_event_details[idx].when[0] != '\0') {
+    return s_event_details[idx].when;
+  }
+  if (idx == 0) return (s_cal_range_buf[0] != '\0') ? s_cal_range_buf : s_cal_time_buf;
+  if (idx == 1) return s_cal2_time_buf;
+  if (idx == 2) return s_cal3_time_buf;
+  return "";
+}
+
+static const char *detail_get_location(int idx) {
+  if (idx >= 0 && idx < AGENDA_MAX_EVENTS && s_event_details[idx].loaded) {
+    return s_event_details[idx].location;
+  }
+  if (idx == 0) return s_cal_loc_buf;
+  return "";
+}
+
+static const char *detail_get_calendar(int idx) {
+  if (idx >= 0 && idx < AGENDA_MAX_EVENTS && s_event_details[idx].loaded) {
+    return s_event_details[idx].calendar;
+  }
+  return "";
+}
+
+static const char *detail_get_desc(int idx) {
+  if (idx >= 0 && idx < AGENDA_MAX_EVENTS && s_event_details[idx].loaded) {
+    return s_event_details[idx].desc;
+  }
+  return "Loading details...";
+}
+
+static int measure_block_h(const char *text, GFont font, int width) {
+  if (!text || text[0] == '\0') return 0;
+  GSize sz = graphics_text_layout_get_content_size(
+      text, font, GRect(0, 0, width, 1200),
+      GTextOverflowModeWordWrap, GTextAlignmentLeft);
+  return sz.h + 4;
+}
+
+static int compute_detail_content_height(int idx) {
+  const int text_w = SCREEN_W - 18;
+  GFont f24 = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  GFont f18b = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  GFont f18 = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+
+  int y = 6;
+  y += measure_block_h(detail_get_title(idx), f24, text_w) + 6;
+  y += measure_block_h(detail_get_when(idx), f18b, text_w) + 10;
+  y += 8; // divider spacing
+
+  const char *loc = detail_get_location(idx);
+  if (loc[0] != '\0') {
+    y += 16 + measure_block_h(loc, f18b, text_w) + 8;
+  }
+
+  const char *cal = detail_get_calendar(idx);
+  if (cal[0] != '\0') {
+    y += 16 + measure_block_h(cal, f18, text_w) + 8;
+  }
+
+  const char *desc = detail_get_desc(idx);
+  if (desc[0] != '\0') {
+    y += 8 + 16 + measure_block_h(desc, f18, text_w) + 10;
+  } else {
+    y += 8 + 22;
+  }
+
+  y += 16;
+  if (y < DETAIL_VIEW_H) y = DETAIL_VIEW_H;
+  return y;
+}
+
+static void detail_header_update_proc(Layer *layer, GContext *ctx) {
+  graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+  graphics_fill_rect(ctx, GRect(0, 0, SCREEN_W, DETAIL_HEADER_H), 0, GCornerNone);
+
+  GFont f18 = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  graphics_context_set_text_color(ctx, s_theme.cal_header_text);
+  graphics_draw_text(ctx, "< AGENDA", f18, GRect(6, 0, 112, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, s_time_buf, f18, GRect(120, 0, 74, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+}
+
+static void detail_content_update_proc(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, s_theme.bg);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+
+  const int x = 7;
+  const int text_w = SCREEN_W - 18;
+  GFont f24  = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  GFont f18b = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  GFont f18  = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+  GFont f14b = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+
+  int idx = s_detail_index;
+  int y = 6;
+
+  // Title
+  const char *title = detail_get_title(idx);
+  int h = measure_block_h(title, f24, text_w);
+  graphics_context_set_text_color(ctx, s_theme.text_main);
+  graphics_draw_text(ctx, title, f24, GRect(x, y, text_w, h + 4),
+                     GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+  y += h + 6;
+
+  // Date & Time Range
+  const char *when = detail_get_when(idx);
+  h = measure_block_h(when, f18b, text_w);
+  graphics_context_set_text_color(ctx, s_theme.sun);
+  graphics_draw_text(ctx, when, f18b, GRect(x, y, text_w, h + 4),
+                     GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+  y += h + 10;
+
+  // Divider
+  graphics_context_set_stroke_color(ctx, s_theme.divider);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(x, y), GPoint(SCREEN_W - 11, y));
+  y += 8;
+
+  // Location
+  const char *loc = detail_get_location(idx);
+  if (loc[0] != '\0') {
+    graphics_context_set_text_color(ctx, s_theme.weather);
+    graphics_draw_text(ctx, "LOCATION", f14b, GRect(x, y, text_w, 16),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    y += 16;
+    h = measure_block_h(loc, f18b, text_w);
+    graphics_context_set_text_color(ctx, s_theme.text_main);
+    graphics_draw_text(ctx, loc, f18b, GRect(x, y, text_w, h + 4),
+                       GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+    y += h + 8;
+  }
+
+  // Calendar
+  const char *cal = detail_get_calendar(idx);
+  if (cal[0] != '\0') {
+    graphics_context_set_text_color(ctx, s_theme.steps);
+    graphics_draw_text(ctx, "CALENDAR", f14b, GRect(x, y, text_w, 16),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    y += 16;
+    h = measure_block_h(cal, f18, text_w);
+    graphics_context_set_text_color(ctx, s_theme.text_main);
+    graphics_draw_text(ctx, cal, f18, GRect(x, y, text_w, h + 4),
+                       GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+    y += h + 8;
+  }
+
+  // Notes / Description
+  graphics_context_set_stroke_color(ctx, s_theme.divider);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(x, y), GPoint(SCREEN_W - 11, y));
+  y += 8;
+
+  const char *desc = detail_get_desc(idx);
+  if (desc[0] != '\0') {
+    graphics_context_set_text_color(ctx, s_theme.weather);
+    graphics_draw_text(ctx, "NOTES", f14b, GRect(x, y, text_w, 16),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    y += 16;
+    h = measure_block_h(desc, f18, text_w);
+    graphics_context_set_text_color(ctx, s_theme.text_main);
+    graphics_draw_text(ctx, desc, f18, GRect(x, y, text_w, h + 4),
+                       GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+  } else {
+    graphics_context_set_text_color(ctx, s_theme.text_muted);
+    graphics_draw_text(ctx, "No additional notes", f18, GRect(x, y, text_w, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
+}
+
+static void detail_scrollbar_update_proc(Layer *layer, GContext *ctx) {
+  if (!s_detail_scroll_layer || s_detail_content_h <= DETAIL_VIEW_H) return;
+
+  GRect bounds = layer_get_bounds(layer);
+  int track_h = bounds.size.h;
+  int max_scroll = s_detail_content_h - DETAIL_VIEW_H;
+  GPoint offset = scroll_layer_get_content_offset(s_detail_scroll_layer);
+  int scrolled = -offset.y;
+  if (scrolled < 0) scrolled = 0;
+  if (scrolled > max_scroll) scrolled = max_scroll;
+
+  int thumb_h = (DETAIL_VIEW_H * track_h) / s_detail_content_h;
+  if (thumb_h < 22) thumb_h = 22;
+  if (thumb_h > track_h) thumb_h = track_h;
+
+  int thumb_y = (max_scroll > 0) ? ((scrolled * (track_h - thumb_h)) / max_scroll) : 0;
+
+  graphics_context_set_fill_color(ctx, s_theme.divider);
+  graphics_fill_rect(ctx, GRect(1, 0, 1, track_h), 0, GCornerNone);
+
+  graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+  graphics_fill_rect(ctx, GRect(0, thumb_y, 3, thumb_h), 1, GCornersAll);
+}
+
+static void detail_scroll_offset_changed(ScrollLayer *scroll_layer, void *context) {
+  if (s_detail_scrollbar_layer) {
+    layer_mark_dirty(s_detail_scrollbar_layer);
+  }
+}
+
+static void refresh_detail_layout(void) {
+  if (!s_detail_scroll_layer || !s_detail_content_layer) return;
+
+  s_detail_content_h = compute_detail_content_height(s_detail_index);
+  layer_set_frame(s_detail_content_layer, GRect(0, 0, SCREEN_W, s_detail_content_h));
+  scroll_layer_set_content_size(s_detail_scroll_layer, GSize(SCREEN_W, s_detail_content_h));
+  layer_mark_dirty(s_detail_content_layer);
+  if (s_detail_header_layer) layer_mark_dirty(s_detail_header_layer);
+  if (s_detail_scrollbar_layer) layer_mark_dirty(s_detail_scrollbar_layer);
+}
+
+static void detail_touch_handler(const TouchEvent *event, void *context) {
+  if (!event || !s_touch_enabled) return;
+
+  if (event->type == TouchEvent_Touchdown) {
+    s_detail_touch_down = true;
+    s_detail_dragging = false;
+    s_detail_touch_start_x = event->x;
+    s_detail_touch_start_y = event->y;
+    s_detail_touch_last_y = event->y;
+    return;
+  }
+
+  if (event->type == TouchEvent_PositionUpdate) {
+    if (!s_detail_touch_down) return;
+    int step_dy = (int)event->y - (int)s_detail_touch_last_y;
+    s_detail_touch_last_y = event->y;
+
+    int total_dy = (int)event->y - (int)s_detail_touch_start_y;
+    if (total_dy < 0) total_dy = -total_dy;
+    if (total_dy > 6) {
+      s_detail_dragging = true;
+    }
+
+    if (s_detail_dragging && s_detail_scroll_layer && s_detail_content_h > DETAIL_VIEW_H) {
+      GPoint off = scroll_layer_get_content_offset(s_detail_scroll_layer);
+      int min_y = -(s_detail_content_h - DETAIL_VIEW_H);
+      int new_y = off.y + step_dy;
+      if (new_y > 0) new_y = 0;
+      if (new_y < min_y) new_y = min_y;
+      scroll_layer_set_content_offset(s_detail_scroll_layer, GPoint(0, new_y), false);
+      if (s_detail_scrollbar_layer) {
+        layer_mark_dirty(s_detail_scrollbar_layer);
+      }
+    }
+    return;
+  }
+
+  if (event->type != TouchEvent_Liftoff || !s_detail_touch_down) {
+    return;
+  }
+  s_detail_touch_down = false;
+
+  if (s_detail_dragging) {
+    s_detail_dragging = false;
+    return;
+  }
+
+  int dx = (int)event->x - (int)s_detail_touch_start_x;
+  int dy = (int)event->y - (int)s_detail_touch_start_y;
+  int abs_dy = dy < 0 ? -dy : dy;
+
+  // Tap "< AGENDA" header bar or swipe right to return to Agenda
+  if (event->y <= 28 || (dx >= SWIPE_MIN_PX && dx > abs_dy)) {
+    trigger_micro_tick(10);
+    window_stack_pop(true);
+  }
+}
+
+static void sync_detail_touch_subscription(void) {
+  bool want = s_detail_visible && s_touch_enabled;
+  if (want && !s_detail_touch_subscribed) {
+    s_detail_touch_down = false;
+    s_detail_dragging = false;
+    touch_service_subscribe(detail_touch_handler, NULL);
+    s_detail_touch_subscribed = true;
+  } else if (!want && s_detail_touch_subscribed) {
+    touch_service_unsubscribe();
+    s_detail_touch_subscribed = false;
+    s_detail_touch_down = false;
+    s_detail_dragging = false;
+  }
+}
+
+static void detail_window_load(Window *window) {
+  Layer *root = window_get_root_layer(window);
+  window_set_background_color(window, s_theme.bg);
+
+  s_detail_header_layer = layer_create(GRect(0, 0, SCREEN_W, DETAIL_HEADER_H));
+  layer_set_update_proc(s_detail_header_layer, detail_header_update_proc);
+  layer_add_child(root, s_detail_header_layer);
+
+  s_detail_scroll_layer = scroll_layer_create(GRect(0, DETAIL_HEADER_H, SCREEN_W, DETAIL_VIEW_H));
+  scroll_layer_set_shadow_hidden(s_detail_scroll_layer, true);
+  scroll_layer_set_callbacks(s_detail_scroll_layer, (ScrollLayerCallbacks) {
+    .content_offset_changed_handler = detail_scroll_offset_changed
+  });
+  scroll_layer_set_click_config_onto_window(s_detail_scroll_layer, window);
+
+  s_detail_content_layer = layer_create(GRect(0, 0, SCREEN_W, DETAIL_VIEW_H));
+  layer_set_update_proc(s_detail_content_layer, detail_content_update_proc);
+  scroll_layer_add_child(s_detail_scroll_layer, s_detail_content_layer);
+  layer_add_child(root, scroll_layer_get_layer(s_detail_scroll_layer));
+
+  s_detail_scrollbar_layer = layer_create(GRect(SCREEN_W - 4, DETAIL_HEADER_H + 2, 3, DETAIL_VIEW_H - 4));
+  layer_set_update_proc(s_detail_scrollbar_layer, detail_scrollbar_update_proc);
+  layer_add_child(root, s_detail_scrollbar_layer);
+
+  refresh_detail_layout();
+  scroll_layer_set_content_offset(s_detail_scroll_layer, GPointZero, false);
+}
+
+static void detail_window_appear(Window *window) {
+  s_detail_visible = true;
+  sync_detail_touch_subscription();
+}
+
+static void detail_window_disappear(Window *window) {
+  s_detail_visible = false;
+  sync_detail_touch_subscription();
+}
+
+static void detail_window_unload(Window *window) {
+  s_detail_visible = false;
+  sync_detail_touch_subscription();
+  layer_destroy(s_detail_scrollbar_layer);
+  layer_destroy(s_detail_content_layer);
+  scroll_layer_destroy(s_detail_scroll_layer);
+  layer_destroy(s_detail_header_layer);
+  s_detail_scrollbar_layer = NULL;
+  s_detail_content_layer = NULL;
+  s_detail_scroll_layer = NULL;
+  s_detail_header_layer = NULL;
+  window_destroy(s_detail_window);
+  s_detail_window = NULL;
+}
+
+static void open_event_detail(int index) {
+  if (index < 0 || index >= AGENDA_MAX_EVENTS) return;
+  if (s_detail_window) return;
+
+  // Pause main overlay auto-return while reading an appointment
+  if (s_overlay_timer) {
+    app_timer_cancel(s_overlay_timer);
+    s_overlay_timer = NULL;
+  }
+
+  s_detail_index = index;
+  trigger_micro_tick(15);
+
+  if (!s_event_details[index].loaded) {
+    request_event_detail(index);
+  }
+
+  s_detail_window = window_create();
+  window_set_background_color(s_detail_window, s_theme.bg);
+  window_set_window_handlers(s_detail_window, (WindowHandlers) {
+    .load      = detail_window_load,
+    .appear    = detail_window_appear,
+    .disappear = detail_window_disappear,
+    .unload    = detail_window_unload
+  });
+  window_stack_push(s_detail_window, true);
 }
 
 static void sync_touch_subscription(void) {
@@ -1386,6 +1860,9 @@ static void update_time(struct tm *tick_time) {
   }
   if (s_overlay_layer && s_active_overlay != OVERLAY_NONE) {
     layer_mark_dirty(s_overlay_layer);
+  }
+  if (s_detail_header_layer) {
+    layer_mark_dirty(s_detail_header_layer);
   }
 }
 
@@ -1586,6 +2063,10 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     snprintf(s_cal_title_buf, sizeof(s_cal_title_buf), "%s", cal_title_t->value->cstring);
     text_layer_set_text(s_cal_title_layer, s_cal_title_buf);
     persist_write_string(PERSIST_KEY_CAL_TITLE, s_cal_title_buf);
+    // Summary updated; refresh cached details when next opened
+    for (int i = 0; i < AGENDA_MAX_EVENTS; i++) {
+      s_event_details[i].loaded = false;
+    }
   }
 
   Tuple *cal_range_t = dict_find(iter, MESSAGE_KEY_CalendarRange);
@@ -1622,6 +2103,46 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if (cal3_title_t && cal3_title_t->type == TUPLE_CSTRING) {
     snprintf(s_cal3_title_buf, sizeof(s_cal3_title_buf), "%s", cal3_title_t->value->cstring);
     persist_write_string(PERSIST_KEY_CAL3_TITLE, s_cal3_title_buf);
+  }
+
+  // Single-Event Detail payload (for scrollable detail view)
+  Tuple *det_idx_t = dict_find(iter, MESSAGE_KEY_DetailIndex);
+  if (det_idx_t) {
+    int idx = (int)det_idx_t->value->int32;
+    if (idx >= 0 && idx < AGENDA_MAX_EVENTS) {
+      EventDetail *d = &s_event_details[idx];
+      d->title[0] = '\0';
+      d->when[0] = '\0';
+      d->location[0] = '\0';
+      d->calendar[0] = '\0';
+      d->desc[0] = '\0';
+
+      Tuple *t_title = dict_find(iter, MESSAGE_KEY_DetailTitle);
+      if (t_title && t_title->type == TUPLE_CSTRING) {
+        snprintf(d->title, sizeof(d->title), "%s", t_title->value->cstring);
+      }
+      Tuple *t_when = dict_find(iter, MESSAGE_KEY_DetailWhen);
+      if (t_when && t_when->type == TUPLE_CSTRING) {
+        snprintf(d->when, sizeof(d->when), "%s", t_when->value->cstring);
+      }
+      Tuple *t_loc = dict_find(iter, MESSAGE_KEY_DetailLocation);
+      if (t_loc && t_loc->type == TUPLE_CSTRING) {
+        snprintf(d->location, sizeof(d->location), "%s", t_loc->value->cstring);
+      }
+      Tuple *t_cal = dict_find(iter, MESSAGE_KEY_DetailCalendar);
+      if (t_cal && t_cal->type == TUPLE_CSTRING) {
+        snprintf(d->calendar, sizeof(d->calendar), "%s", t_cal->value->cstring);
+      }
+      Tuple *t_desc = dict_find(iter, MESSAGE_KEY_DetailDesc);
+      if (t_desc && t_desc->type == TUPLE_CSTRING) {
+        snprintf(d->desc, sizeof(d->desc), "%s", t_desc->value->cstring);
+      }
+      d->loaded = true;
+
+      if (s_detail_window && s_detail_index == idx) {
+        refresh_detail_layout();
+      }
+    }
   }
 
   Tuple *theme_t = dict_find(iter, MESSAGE_KEY_ColorTheme);
@@ -1849,6 +2370,9 @@ static void main_window_load(Window *window) {
 static void main_window_appear(Window *window) {
   s_window_visible = true;
   sync_touch_subscription();
+  if (s_active_overlay != OVERLAY_NONE && !s_overlay_timer) {
+    s_overlay_timer = app_timer_register(OVERLAY_TIMEOUT_MS, overlay_timeout_cb, NULL);
+  }
 }
 
 static void main_window_disappear(Window *window) {
@@ -1898,7 +2422,7 @@ static void init(void) {
 #endif
 
   app_message_register_inbox_received(inbox_received_callback);
-  app_message_open(768, 64);
+  app_message_open(1024, 64);
 }
 
 static void deinit(void) {
