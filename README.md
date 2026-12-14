@@ -36,7 +36,7 @@ A high-contrast daily briefing watchface for the **Pebble Time 2 (`emery`, 200×
 
 ## Docket Touch (Companion Watchapp)
 Because PebbleOS reserves `TouchService` for watchapps (`watchface: false`), this repo also includes **[`docket-app/`](docket-app/)** (**Docket Touch**), a standalone watchapp with a separate UUID that mirrors Docket's exact layout and adds native touchscreen & button overlays:
-- **Tap Weather** (or press **Up**) → Hourly Weather Forecast (feels-like, wind, rain %, 4-checkpoint hourly bars, sunrise/sunset)
+- **Tap Weather** (or press **Up**) → Vertically scrollable **7-Day Forecast** (Today card with temp, condition, Hi/Lo, feels-like, wind, and rain % + next 6 days with icons, Hi/Lo, and precipitation %; drag up/down or use Up/Down buttons to scroll)
 - **Tap Steps / HR / Stats** (or press **Select**) → 12-hour Steps bar chart & 6-hour Heart Rate sparkline
 - **Tap Calendar Card** (or press **Down**) → 3-Event Agenda; **tap any of the 3 appointments** to drill into a vertically scrollable **Event Detail** screen (full title, date & time range, location, calendar name, and meeting notes — drag up/down or use Up/Down buttons to scroll; tap `< AGENDA`, swipe right, or press **Back** to return)
 - **Swipe Left/Right** on any overlay to cycle views; **Tap** or press **Back** to return to the clock (10s auto-return). You can leave it open as your live clock or assign it to a **Quick Launch** button hold.

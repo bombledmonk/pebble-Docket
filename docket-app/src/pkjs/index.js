@@ -98,31 +98,11 @@ function formatCompactTime(d, use24h) {
   return h12 + ':' + mm;
 }
 
-function formatHourBadge(d, use24h) {
-  var h = d.getHours();
-  if (use24h) {
-    return (h < 10 ? '0' + h : '' + h) + 'h';
-  }
-  var suffix = h >= 12 ? 'P' : 'A';
-  var h12 = h % 12;
-  if (h12 === 0) h12 = 12;
-  return h12 + suffix;
-}
+var DAY_NAMES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
 function pickNextSunEvent(daily, use24h) {
-  var riseStr = '--:--';
-  var setStr = '--:--';
-  if (daily && daily.sunrise && daily.sunrise[0]) {
-    var r0 = parseLocalIso(daily.sunrise[0]);
-    if (r0) riseStr = formatCompactTime(r0, use24h);
-  }
-  if (daily && daily.sunset && daily.sunset[0]) {
-    var s0 = parseLocalIso(daily.sunset[0]);
-    if (s0) setStr = formatCompactTime(s0, use24h);
-  }
-
   if (!daily || !daily.sunrise || !daily.sunset) {
-    return { label: '--:--', isRise: 1, riseStr: riseStr, setStr: setStr };
+    return { label: '--:--', isRise: 1 };
   }
   var now = new Date();
   var candidates = [];
@@ -142,41 +122,33 @@ function pickNextSunEvent(daily, use24h) {
     return a.date.getTime() - b.date.getTime();
   });
   if (candidates.length === 0) {
-    return { label: '--:--', isRise: 1, riseStr: riseStr, setStr: setStr };
+    return { label: '--:--', isRise: 1 };
   }
   return {
     label: formatCompactTime(candidates[0].date, use24h),
-    isRise: candidates[0].isRise,
-    riseStr: riseStr,
-    setStr: setStr
+    isRise: candidates[0].isRise
   };
 }
 
-function packHourlyForecast(hourly, use24h) {
-  if (!hourly || !hourly.time || !hourly.temperature_2m) return '';
-  var nowMs = Date.now();
-  var firstFutureIdx = -1;
-  for (var i = 0; i < hourly.time.length; i++) {
-    var dt = parseLocalIso(hourly.time[i]);
-    if (dt && dt.getTime() > nowMs) {
-      firstFutureIdx = i;
-      break;
-    }
-  }
-  if (firstFutureIdx < 0) return '';
+// Parse "YYYY-MM-DD" into a local weekday label ("MON", "TUE", ...)
+function dayNameFromIsoDate(dateStr) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+  if (!m) return '---';
+  var d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), 12, 0, 0);
+  return DAY_NAMES[d.getDay()];
+}
 
-  var offsets = [1, 4, 7, 10];
+// Pack next 6 forecast days (indices 1..6) -> "MON,56,40,10,1|TUE,51,37,70,4|..."
+function packDailyForecast(daily) {
+  if (!daily || !daily.time || !daily.temperature_2m_max || !daily.temperature_2m_min) return '';
   var parts = [];
-  for (var k = 0; k < offsets.length; k++) {
-    var idx = firstFutureIdx + offsets[k];
-    if (idx >= hourly.time.length) break;
-    var d = parseLocalIso(hourly.time[idx]);
-    if (!d) continue;
-    var hLabel = formatHourBadge(d, use24h);
-    var temp = Math.round(hourly.temperature_2m[idx]);
-    var rain = hourly.precipitation_probability ? Math.round(hourly.precipitation_probability[idx] || 0) : 0;
-    var icon = hourly.weather_code ? mapWmoWeather(hourly.weather_code[idx]).icon : 1;
-    parts.push(hLabel + ',' + temp + ',' + rain + ',' + icon);
+  for (var i = 1; i <= 6 && i < daily.time.length; i++) {
+    var day = dayNameFromIsoDate(daily.time[i]);
+    var hi = Math.round(daily.temperature_2m_max[i]);
+    var lo = Math.round(daily.temperature_2m_min[i]);
+    var rain = daily.precipitation_probability_max ? Math.round(daily.precipitation_probability_max[i] || 0) : 0;
+    var icon = daily.weather_code ? mapWmoWeather(daily.weather_code[i]).icon : 1;
+    parts.push(day + ',' + hi + ',' + lo + ',' + rain + ',' + icon);
   }
   return parts.join('|');
 }
@@ -197,9 +169,8 @@ function fetchWeatherForCoords(lat, lon) {
     '&longitude=' +
     encodeURIComponent(lon) +
     '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m' +
-    '&hourly=temperature_2m,precipitation_probability,weather_code' +
-    '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset' +
-    '&forecast_days=2&timezone=auto&temperature_unit=' +
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,sunrise,sunset' +
+    '&forecast_days=7&timezone=auto&temperature_unit=' +
     unitParam +
     '&wind_speed_unit=' +
     windParam;
@@ -227,7 +198,7 @@ function fetchWeatherForCoords(lat, lon) {
           ? Math.round(data.daily.precipitation_probability_max[0] || 0)
           : 0;
       var sun = pickNextSunEvent(data.daily, use24h);
-      var hourlyPacked = packHourlyForecast(data.hourly, use24h);
+      var dailyPacked = packDailyForecast(data.daily);
 
       var subline = precip >= 20 ? (hi + '/' + lo + ' ' + precip + '%') : (hi + '°/' + lo + '°');
 
@@ -240,11 +211,9 @@ function fetchWeatherForCoords(lat, lon) {
         WeatherWind: wind,
         WeatherCondition: subline,
         WeatherIcon: mapped.icon,
-        WeatherHourly: hourlyPacked,
+        WeatherDaily: dailyPacked,
         SunTime: sun.label,
         SunIsRise: sun.isRise,
-        SunRiseStr: sun.riseStr,
-        SunSetStr: sun.setStr,
         UseMetric: isMetric ? 1 : 0
       });
     } catch (e) {

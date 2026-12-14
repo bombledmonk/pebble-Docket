@@ -19,7 +19,7 @@
 #define PAD_X              5
 #define THEME_COUNT        4
 #define SLOT_COUNT         4
-#define HOURLY_SLOTS       4
+#define DAILY_SLOTS        6
 #define GRAPH_BUCKETS      12
 #define OVERLAY_TIMEOUT_MS 10000
 #define TAP_MAX_DRAG_PX    28
@@ -64,11 +64,12 @@ typedef enum {
 } OverlayType;
 
 typedef struct {
-  char label[8];
-  int temp;
+  char day[6];
+  int high;
+  int low;
   int rain;
   int icon;
-} HourlyPoint;
+} DailyForecast;
 
 typedef struct {
   bool loaded;
@@ -100,15 +101,15 @@ enum {
   PERSIST_KEY_WEATHER_RAIN   = 18,
   PERSIST_KEY_USE_METRIC     = 19,
   PERSIST_KEY_TOUCH_ENABLED  = 20,
-  PERSIST_KEY_WEATHER_HOURLY = 21,
-  PERSIST_KEY_SUN_RISE_STR   = 22,
-  PERSIST_KEY_SUN_SET_STR    = 23,
   PERSIST_KEY_CAL_RANGE      = 24,
   PERSIST_KEY_CAL_LOC        = 25,
   PERSIST_KEY_CAL2_TIME      = 26,
   PERSIST_KEY_CAL2_TITLE     = 27,
   PERSIST_KEY_CAL3_TIME      = 28,
-  PERSIST_KEY_CAL3_TITLE     = 29
+  PERSIST_KEY_CAL3_TITLE     = 29,
+  PERSIST_KEY_WEATHER_DAILY  = 30,
+  PERSIST_KEY_WEATHER_HIGH   = 31,
+  PERSIST_KEY_WEATHER_LOW    = 32
 };
 
 // Pebble 64-color high-contrast theme palette
@@ -249,6 +250,21 @@ static int16_t s_detail_touch_last_y  = 0;
 
 static EventDetail s_event_details[AGENDA_MAX_EVENTS];
 
+// Scrollable 7-Day Weather Window
+static Window *s_weather_window;
+static Layer *s_weather_header_layer;
+static ScrollLayer *s_weather_scroll_layer;
+static Layer *s_weather_content_layer;
+static Layer *s_weather_scrollbar_layer;
+static int s_weather_content_h         = DETAIL_VIEW_H;
+static bool s_weather_visible          = false;
+static bool s_weather_touch_subscribed = false;
+static bool s_weather_touch_down       = false;
+static bool s_weather_dragging         = false;
+static int16_t s_weather_touch_start_x = 0;
+static int16_t s_weather_touch_start_y = 0;
+static int16_t s_weather_touch_last_y  = 0;
+
 // State text buffers
 static char s_time_buf[8]             = "00:00";
 static char s_date_buf[20]            = "FRI, DEC 11";
@@ -257,9 +273,7 @@ static char s_temp_buf[12]            = "--°";
 static char s_cond_buf[24]            = "--/--";
 static char s_slot_bufs[SLOT_COUNT][16];
 static char s_sun_time_buf[12]        = "--:--";
-static char s_sun_rise_buf[12]        = "--:--";
-static char s_sun_set_buf[12]         = "--:--";
-static char s_hourly_raw[80]          = "";
+static char s_daily_raw[144]          = "";
 
 static char s_cal_time_buf[24]        = "CALENDAR";
 static char s_cal_title_buf[48]       = "Syncing calendar...";
@@ -270,9 +284,9 @@ static char s_cal2_title_buf[36]      = "";
 static char s_cal3_time_buf[24]       = "";
 static char s_cal3_title_buf[36]      = "";
 
-// Parsed hourly forecast
-static HourlyPoint s_hourly[HOURLY_SLOTS];
-static int s_hourly_count             = 0;
+// Parsed 3-day forecast
+static DailyForecast s_daily[DAILY_SLOTS];
+static int s_daily_count              = 0;
 
 // On-demand Health graph buckets (populated when Health overlay opens)
 static uint16_t s_steps_bars[GRAPH_BUCKETS];
@@ -295,6 +309,8 @@ static int s_battery_pct              = 100;
 static bool s_battery_charging        = false;
 static bool s_bt_connected            = true;
 static int s_weather_icon             = WEATHER_ICON_CLEAR;
+static int s_weather_high             = 999;
+static int s_weather_low              = 999;
 static int s_weather_feels            = 999;
 static int s_weather_wind             = -1;
 static int s_weather_precip           = -1;
@@ -324,6 +340,8 @@ static void close_overlay(bool haptic);
 static void open_overlay(OverlayType type, bool haptic);
 static void open_event_detail(int index);
 static void refresh_detail_layout(void);
+static void open_weather_window(bool haptic);
+static void refresh_weather_layout(void);
 
 // ----------------------------------------------------------------------------
 // Helpers
@@ -374,40 +392,46 @@ static const char *weather_icon_name(int icon_code) {
   }
 }
 
-static void parse_hourly_forecast(const char *packed) {
-  s_hourly_count = 0;
+// Parse "MON,56,40,10,1|TUE,51,37,70,4|WED,60,44,0,2" into s_daily[]
+static void parse_daily_forecast(const char *packed) {
+  s_daily_count = 0;
   if (!packed || packed[0] == '\0') return;
 
   const char *p = packed;
-  while (*p && s_hourly_count < HOURLY_SLOTS) {
-    HourlyPoint *pt = &s_hourly[s_hourly_count];
-    pt->label[0] = '\0';
-    pt->temp = 0;
-    pt->rain = 0;
-    pt->icon = WEATHER_ICON_CLEAR;
+  while (*p && s_daily_count < DAILY_SLOTS) {
+    DailyForecast *d = &s_daily[s_daily_count];
+    d->day[0] = '\0';
+    d->high = 0;
+    d->low = 0;
+    d->rain = 0;
+    d->icon = WEATHER_ICON_CLEAR;
 
-    size_t li = 0;
+    size_t di = 0;
     while (*p && *p != ',' && *p != '|') {
-      if (li + 1 < sizeof(pt->label)) pt->label[li++] = *p;
+      if (di + 1 < sizeof(d->day)) d->day[di++] = *p;
       p++;
     }
-    pt->label[li] = '\0';
+    d->day[di] = '\0';
     if (*p == ',') p++;
 
-    pt->temp = atoi(p);
+    d->high = atoi(p);
     while (*p && *p != ',' && *p != '|') p++;
     if (*p == ',') p++;
 
-    pt->rain = atoi(p);
+    d->low = atoi(p);
     while (*p && *p != ',' && *p != '|') p++;
     if (*p == ',') p++;
 
-    pt->icon = atoi(p);
+    d->rain = atoi(p);
+    while (*p && *p != ',' && *p != '|') p++;
+    if (*p == ',') p++;
+
+    d->icon = atoi(p);
     while (*p && *p != '|') p++;
     if (*p == '|') p++;
 
-    if (pt->label[0] != '\0') {
-      s_hourly_count++;
+    if (d->day[0] != '\0') {
+      s_daily_count++;
     }
   }
 }
@@ -588,6 +612,9 @@ static void refresh_all_slots(void) {
   }
   if (s_detail_header_layer) {
     layer_mark_dirty(s_detail_header_layer);
+  }
+  if (s_weather_window) {
+    refresh_weather_layout();
   }
 }
 
@@ -928,109 +955,316 @@ static void draw_overlay_header(GContext *ctx, const char *title) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 }
 
-static void draw_weather_overlay(GContext *ctx) {
-  draw_overlay_header(ctx, "WEATHER");
+static int compute_weather_content_height(void) {
+  int rows = s_daily_count > 0 ? s_daily_count : 1;
+  int h = 94 + rows * 36 + 10;
+  if (h < DETAIL_VIEW_H) h = DETAIL_VIEW_H;
+  return h;
+}
+
+static void weather_header_update_proc(Layer *layer, GContext *ctx) {
+  graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+  graphics_fill_rect(ctx, GRect(0, 0, SCREEN_W, DETAIL_HEADER_H), 0, GCornerNone);
+
+  GFont f18 = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  graphics_context_set_text_color(ctx, s_theme.cal_header_text);
+  graphics_draw_text(ctx, "< WEATHER", f18, GRect(6, 0, 122, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, s_time_buf, f18, GRect(128, 0, 66, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+}
+
+static void weather_content_update_proc(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, s_theme.bg);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
   GFont f28 = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
   GFont f18 = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-  GFont f14 = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
 
-  draw_weather_icon(ctx, 22, 48, s_weather_icon);
+  const int right_pad = 7;
 
-  graphics_context_set_text_color(ctx, s_theme.text_main);
-  graphics_draw_text(ctx, s_temp_buf, f28, GRect(42, 24, 64, 32),
+  // ---- Today Hero Card (y = 5..88, 83px tall — matches Agenda card style) ----
+  graphics_context_set_fill_color(ctx, s_theme.card_bg);
+  graphics_fill_rect(ctx, GRect(PAD_X, 5, SCREEN_W - PAD_X - right_pad, 83), 4, GCornersAll);
+  graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+  graphics_fill_rect(ctx, GRect(PAD_X, 5, 4, 83), 2, GCornersLeft);
+
+  draw_weather_icon(ctx, 24, 28, s_weather_icon);
+
+  graphics_context_set_text_color(ctx, s_theme.card_title);
+  graphics_draw_text(ctx, s_temp_buf, f28, GRect(39, 7, 62, 32),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  graphics_context_set_text_color(ctx, s_theme.weather);
-  graphics_draw_text(ctx, weather_icon_name(s_weather_icon), f18, GRect(8, 57, 102, 22),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-  char stat_buf[20];
-  graphics_context_set_text_color(ctx, s_theme.text_main);
-  if (s_weather_feels != 999) {
-    snprintf(stat_buf, sizeof(stat_buf), "FL %d°", s_weather_feels);
-  } else {
-    snprintf(stat_buf, sizeof(stat_buf), "FL --");
-  }
-  graphics_draw_text(ctx, stat_buf, f14, GRect(112, 27, 83, 18),
+  graphics_draw_text(ctx, weather_icon_name(s_weather_icon), f18, GRect(102, 7, 86, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  if (s_weather_wind >= 0) {
-    snprintf(stat_buf, sizeof(stat_buf), "W %d%s", s_weather_wind, s_use_metric ? "kmh" : "mph");
-  } else {
-    snprintf(stat_buf, sizeof(stat_buf), "W --");
-  }
-  graphics_draw_text(ctx, stat_buf, f14, GRect(112, 45, 83, 18),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-
-  if (s_weather_precip >= 0) {
-    snprintf(stat_buf, sizeof(stat_buf), "Rain %d%%", s_weather_precip);
-  } else {
-    snprintf(stat_buf, sizeof(stat_buf), "Rain --");
-  }
-  graphics_context_set_text_color(ctx, s_theme.weather);
-  graphics_draw_text(ctx, stat_buf, f14, GRect(112, 63, 83, 18),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-
-  graphics_context_set_stroke_color(ctx, s_theme.divider);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(PAD_X, 84), GPoint(SCREEN_W - PAD_X, 84));
-
-  if (s_hourly_count > 0) {
-    int t_min = s_hourly[0].temp;
-    int t_max = s_hourly[0].temp;
-    for (int i = 1; i < s_hourly_count; i++) {
-      if (s_hourly[i].temp < t_min) t_min = s_hourly[i].temp;
-      if (s_hourly[i].temp > t_max) t_max = s_hourly[i].temp;
+  char hl_buf[32];
+  if (s_weather_high != 999 && s_weather_low != 999) {
+    if (s_weather_high >= 100 || s_weather_low <= -10) {
+      snprintf(hl_buf, sizeof(hl_buf), "%d/%d", s_weather_high, s_weather_low);
+    } else {
+      snprintf(hl_buf, sizeof(hl_buf), "%d°/%d°", s_weather_high, s_weather_low);
     }
-    int span = t_max - t_min;
-    if (span < 4) span = 4;
+  } else {
+    snprintf(hl_buf, sizeof(hl_buf), "%s", s_cond_buf);
+  }
+  graphics_context_set_text_color(ctx, s_theme.sun);
+  graphics_draw_text(ctx, hl_buf, f18, GRect(102, 29, 86, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-    int col_w = (SCREEN_W - 10) / s_hourly_count;
-    for (int i = 0; i < s_hourly_count; i++) {
-      int x0 = 5 + i * col_w;
-      int cx = x0 + col_w / 2;
+  char meta_left[32];
+  if (s_weather_feels != 999 && s_weather_wind >= 0) {
+    snprintf(meta_left, sizeof(meta_left), "FL %d° %d%s",
+             s_weather_feels, s_weather_wind, s_use_metric ? "k" : "m");
+  } else if (s_weather_feels != 999) {
+    snprintf(meta_left, sizeof(meta_left), "FL %d°", s_weather_feels);
+  } else {
+    snprintf(meta_left, sizeof(meta_left), "FL --");
+  }
+  graphics_context_set_text_color(ctx, s_theme.weather);
+  graphics_draw_text(ctx, meta_left, f18, GRect(14, 58, 100, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-      graphics_context_set_text_color(ctx, s_theme.text_muted);
-      graphics_draw_text(ctx, s_hourly[i].label, f14, GRect(x0, 86, col_w, 16),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  char meta_right[24];
+  if (s_weather_precip >= 0) {
+    snprintf(meta_right, sizeof(meta_right), "Rain %d%%", s_weather_precip);
+  } else {
+    snprintf(meta_right, sizeof(meta_right), "Rain --");
+  }
+  graphics_draw_text(ctx, meta_right, f18, GRect(112, 58, 76, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-      draw_weather_icon(ctx, cx, 114, s_hourly[i].icon);
+  // ---- Next 6 Days Forecast Rows (y = 94.., 36px per row, 18px bold) ----
+  if (s_daily_count > 0) {
+    for (int i = 0; i < s_daily_count; i++) {
+      int row_y = 94 + i * 36;
+      if (i > 0) {
+        graphics_context_set_stroke_color(ctx, s_theme.divider);
+        graphics_context_set_stroke_width(ctx, 1);
+        graphics_draw_line(ctx, GPoint(PAD_X, row_y), GPoint(SCREEN_W - right_pad, row_y));
+      }
 
-      int bar_h = 8 + ((s_hourly[i].temp - t_min) * 20) / span;
-      graphics_context_set_fill_color(ctx, s_theme.weather);
-      graphics_fill_rect(ctx, GRect(cx - 7, 158 - bar_h, 14, bar_h), 2, GCornersTop);
+      graphics_context_set_text_color(ctx, s_theme.sun);
+      graphics_draw_text(ctx, s_daily[i].day, f18, GRect(6, row_y + 5, 44, 22),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-      char tbuf[8];
-      snprintf(tbuf, sizeof(tbuf), "%d°", s_hourly[i].temp);
+      draw_weather_icon(ctx, 60, row_y + 18, s_daily[i].icon);
+
+      char d_hl[32];
+      if (s_daily[i].high >= 100 || s_daily[i].low <= -10) {
+        snprintf(d_hl, sizeof(d_hl), "%d/%d", s_daily[i].high, s_daily[i].low);
+      } else {
+        snprintf(d_hl, sizeof(d_hl), "%d°/%d°", s_daily[i].high, s_daily[i].low);
+      }
       graphics_context_set_text_color(ctx, s_theme.text_main);
-      graphics_draw_text(ctx, tbuf, f18, GRect(x0, 157, col_w, 20),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      graphics_draw_text(ctx, d_hl, f18, GRect(76, row_y + 5, 72, 22),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-      char rbuf[8];
-      snprintf(rbuf, sizeof(rbuf), "%d%%", s_hourly[i].rain);
+      char d_rain[16];
+      snprintf(d_rain, sizeof(d_rain), "%d%%", s_daily[i].rain);
       graphics_context_set_text_color(ctx, s_theme.weather);
-      graphics_draw_text(ctx, rbuf, f14, GRect(x0, 177, col_w, 16),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      graphics_draw_text(ctx, d_rain, f18, GRect(146, row_y + 5, 46, 22),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
     }
   } else {
     graphics_context_set_text_color(ctx, s_theme.text_muted);
-    graphics_draw_text(ctx, "Syncing forecast...", f18, GRect(10, 126, 180, 24),
+    graphics_draw_text(ctx, "Syncing 7-day...", f18, GRect(10, 124, 180, 24),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
+}
 
-  graphics_context_set_stroke_color(ctx, s_theme.divider);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(PAD_X, 198), GPoint(SCREEN_W - PAD_X, 198));
+static void weather_scrollbar_update_proc(Layer *layer, GContext *ctx) {
+  if (!s_weather_scroll_layer || s_weather_content_h <= DETAIL_VIEW_H) return;
 
-  draw_sun_arrow_icon(ctx, 18, 212, true);
-  graphics_context_set_text_color(ctx, s_theme.text_main);
-  graphics_draw_text(ctx, s_sun_rise_buf, f18, GRect(30, 201, 66, 22),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  GRect bounds = layer_get_bounds(layer);
+  int track_h = bounds.size.h;
+  int max_scroll = s_weather_content_h - DETAIL_VIEW_H;
+  GPoint offset = scroll_layer_get_content_offset(s_weather_scroll_layer);
+  int scrolled = -offset.y;
+  if (scrolled < 0) scrolled = 0;
+  if (scrolled > max_scroll) scrolled = max_scroll;
 
-  draw_sun_arrow_icon(ctx, 114, 212, false);
-  graphics_draw_text(ctx, s_sun_set_buf, f18, GRect(126, 201, 68, 22),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  int thumb_h = (DETAIL_VIEW_H * track_h) / s_weather_content_h;
+  if (thumb_h < 22) thumb_h = 22;
+  if (thumb_h > track_h) thumb_h = track_h;
+
+  int thumb_y = (max_scroll > 0) ? ((scrolled * (track_h - thumb_h)) / max_scroll) : 0;
+
+  graphics_context_set_fill_color(ctx, s_theme.divider);
+  graphics_fill_rect(ctx, GRect(1, 0, 1, track_h), 0, GCornerNone);
+
+  graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+  graphics_fill_rect(ctx, GRect(0, thumb_y, 3, thumb_h), 1, GCornersAll);
+}
+
+static void weather_scroll_offset_changed(ScrollLayer *scroll_layer, void *context) {
+  if (s_weather_scrollbar_layer) {
+    layer_mark_dirty(s_weather_scrollbar_layer);
+  }
+}
+
+static void refresh_weather_layout(void) {
+  if (!s_weather_scroll_layer || !s_weather_content_layer) return;
+
+  s_weather_content_h = compute_weather_content_height();
+  layer_set_frame(s_weather_content_layer, GRect(0, 0, SCREEN_W, s_weather_content_h));
+  scroll_layer_set_content_size(s_weather_scroll_layer, GSize(SCREEN_W, s_weather_content_h));
+  layer_mark_dirty(s_weather_content_layer);
+  if (s_weather_header_layer) layer_mark_dirty(s_weather_header_layer);
+  if (s_weather_scrollbar_layer) layer_mark_dirty(s_weather_scrollbar_layer);
+}
+
+static void weather_touch_handler(const TouchEvent *event, void *context) {
+  if (!event || !s_touch_enabled) return;
+
+  if (event->type == TouchEvent_Touchdown) {
+    s_weather_touch_down = true;
+    s_weather_dragging = false;
+    s_weather_touch_start_x = event->x;
+    s_weather_touch_start_y = event->y;
+    s_weather_touch_last_y = event->y;
+    return;
+  }
+
+  if (event->type == TouchEvent_PositionUpdate) {
+    if (!s_weather_touch_down) return;
+    int step_dy = (int)event->y - (int)s_weather_touch_last_y;
+    s_weather_touch_last_y = event->y;
+
+    int total_dy = (int)event->y - (int)s_weather_touch_start_y;
+    if (total_dy < 0) total_dy = -total_dy;
+    if (total_dy > 6) {
+      s_weather_dragging = true;
+    }
+
+    if (s_weather_dragging && s_weather_scroll_layer && s_weather_content_h > DETAIL_VIEW_H) {
+      GPoint off = scroll_layer_get_content_offset(s_weather_scroll_layer);
+      int min_y = -(s_weather_content_h - DETAIL_VIEW_H);
+      int new_y = off.y + step_dy;
+      if (new_y > 0) new_y = 0;
+      if (new_y < min_y) new_y = min_y;
+      scroll_layer_set_content_offset(s_weather_scroll_layer, GPoint(0, new_y), false);
+      if (s_weather_scrollbar_layer) {
+        layer_mark_dirty(s_weather_scrollbar_layer);
+      }
+    }
+    return;
+  }
+
+  if (event->type != TouchEvent_Liftoff || !s_weather_touch_down) {
+    return;
+  }
+  s_weather_touch_down = false;
+
+  if (s_weather_dragging) {
+    s_weather_dragging = false;
+    return;
+  }
+
+  int dx = (int)event->x - (int)s_weather_touch_start_x;
+  int dy = (int)event->y - (int)s_weather_touch_start_y;
+  int abs_dy = dy < 0 ? -dy : dy;
+
+  // Tap "< WEATHER" header or swipe right -> return to clock
+  if (event->y <= 28 || (dx >= SWIPE_MIN_PX && dx > abs_dy)) {
+    trigger_micro_tick(10);
+    window_stack_pop(true);
+    return;
+  }
+
+  // Swipe left -> switch straight to Health overlay
+  if (dx <= -SWIPE_MIN_PX && (-dx) > abs_dy) {
+    window_stack_pop(false);
+    open_overlay(OVERLAY_HEALTH, true);
+  }
+}
+
+static void sync_weather_touch_subscription(void) {
+  bool want = s_weather_visible && s_touch_enabled;
+  if (want && !s_weather_touch_subscribed) {
+    s_weather_touch_down = false;
+    s_weather_dragging = false;
+    touch_service_subscribe(weather_touch_handler, NULL);
+    s_weather_touch_subscribed = true;
+  } else if (!want && s_weather_touch_subscribed) {
+    touch_service_unsubscribe();
+    s_weather_touch_subscribed = false;
+    s_weather_touch_down = false;
+    s_weather_dragging = false;
+  }
+}
+
+static void weather_window_load(Window *window) {
+  Layer *root = window_get_root_layer(window);
+  window_set_background_color(window, s_theme.bg);
+
+  s_weather_header_layer = layer_create(GRect(0, 0, SCREEN_W, DETAIL_HEADER_H));
+  layer_set_update_proc(s_weather_header_layer, weather_header_update_proc);
+  layer_add_child(root, s_weather_header_layer);
+
+  s_weather_scroll_layer = scroll_layer_create(GRect(0, DETAIL_HEADER_H, SCREEN_W, DETAIL_VIEW_H));
+  scroll_layer_set_shadow_hidden(s_weather_scroll_layer, true);
+  scroll_layer_set_callbacks(s_weather_scroll_layer, (ScrollLayerCallbacks) {
+    .content_offset_changed_handler = weather_scroll_offset_changed
+  });
+  scroll_layer_set_click_config_onto_window(s_weather_scroll_layer, window);
+
+  s_weather_content_layer = layer_create(GRect(0, 0, SCREEN_W, DETAIL_VIEW_H));
+  layer_set_update_proc(s_weather_content_layer, weather_content_update_proc);
+  scroll_layer_add_child(s_weather_scroll_layer, s_weather_content_layer);
+  layer_add_child(root, scroll_layer_get_layer(s_weather_scroll_layer));
+
+  s_weather_scrollbar_layer = layer_create(GRect(SCREEN_W - 4, DETAIL_HEADER_H + 2, 3, DETAIL_VIEW_H - 4));
+  layer_set_update_proc(s_weather_scrollbar_layer, weather_scrollbar_update_proc);
+  layer_add_child(root, s_weather_scrollbar_layer);
+
+  refresh_weather_layout();
+  scroll_layer_set_content_offset(s_weather_scroll_layer, GPointZero, false);
+}
+
+static void weather_window_appear(Window *window) {
+  s_weather_visible = true;
+  sync_weather_touch_subscription();
+}
+
+static void weather_window_disappear(Window *window) {
+  s_weather_visible = false;
+  sync_weather_touch_subscription();
+}
+
+static void weather_window_unload(Window *window) {
+  s_weather_visible = false;
+  sync_weather_touch_subscription();
+  layer_destroy(s_weather_scrollbar_layer);
+  layer_destroy(s_weather_content_layer);
+  scroll_layer_destroy(s_weather_scroll_layer);
+  layer_destroy(s_weather_header_layer);
+  s_weather_scrollbar_layer = NULL;
+  s_weather_content_layer = NULL;
+  s_weather_scroll_layer = NULL;
+  s_weather_header_layer = NULL;
+  window_destroy(s_weather_window);
+  s_weather_window = NULL;
+}
+
+static void open_weather_window(bool haptic) {
+  if (s_weather_window) return;
+
+  close_overlay(false);
+  if (haptic) {
+    trigger_micro_tick(15);
+  }
+
+  s_weather_window = window_create();
+  window_set_background_color(s_weather_window, s_theme.bg);
+  window_set_window_handlers(s_weather_window, (WindowHandlers) {
+    .load      = weather_window_load,
+    .appear    = weather_window_appear,
+    .disappear = weather_window_disappear,
+    .unload    = weather_window_unload
+  });
+  window_stack_push(s_weather_window, true);
 }
 
 static void draw_health_overlay(GContext *ctx) {
@@ -1235,9 +1469,6 @@ static void overlay_update_proc(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
   switch (s_active_overlay) {
-    case OVERLAY_WEATHER:
-      draw_weather_overlay(ctx);
-      break;
     case OVERLAY_HEALTH:
       draw_health_overlay(ctx);
       break;
@@ -1276,6 +1507,10 @@ static void close_overlay(bool haptic) {
 static void open_overlay(OverlayType type, bool haptic) {
   if (type == OVERLAY_NONE) {
     close_overlay(haptic);
+    return;
+  }
+  if (type == OVERLAY_WEATHER) {
+    open_weather_window(haptic);
     return;
   }
   if (type == OVERLAY_HEALTH) {
@@ -1864,6 +2099,9 @@ static void update_time(struct tm *tick_time) {
   if (s_detail_header_layer) {
     layer_mark_dirty(s_detail_header_layer);
   }
+  if (s_weather_header_layer) {
+    layer_mark_dirty(s_weather_header_layer);
+  }
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
@@ -1990,11 +2228,23 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     persist_write_int(PERSIST_KEY_WEATHER_ICON, s_weather_icon);
   }
 
-  Tuple *hourly_t = dict_find(iter, MESSAGE_KEY_WeatherHourly);
-  if (hourly_t && hourly_t->type == TUPLE_CSTRING) {
-    snprintf(s_hourly_raw, sizeof(s_hourly_raw), "%s", hourly_t->value->cstring);
-    parse_hourly_forecast(s_hourly_raw);
-    persist_write_string(PERSIST_KEY_WEATHER_HOURLY, s_hourly_raw);
+  Tuple *high_t = dict_find(iter, MESSAGE_KEY_WeatherHigh);
+  if (high_t) {
+    s_weather_high = (int)high_t->value->int32;
+    persist_write_int(PERSIST_KEY_WEATHER_HIGH, s_weather_high);
+  }
+
+  Tuple *low_t = dict_find(iter, MESSAGE_KEY_WeatherLow);
+  if (low_t) {
+    s_weather_low = (int)low_t->value->int32;
+    persist_write_int(PERSIST_KEY_WEATHER_LOW, s_weather_low);
+  }
+
+  Tuple *daily_t = dict_find(iter, MESSAGE_KEY_WeatherDaily);
+  if (daily_t && daily_t->type == TUPLE_CSTRING) {
+    snprintf(s_daily_raw, sizeof(s_daily_raw), "%s", daily_t->value->cstring);
+    parse_daily_forecast(s_daily_raw);
+    persist_write_string(PERSIST_KEY_WEATHER_DAILY, s_daily_raw);
   }
 
   Tuple *feels_t = dict_find(iter, MESSAGE_KEY_WeatherFeelsLike);
@@ -2025,18 +2275,6 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if (sun_rise_t) {
     s_sun_is_rise = (sun_rise_t->value->int32 != 0);
     persist_write_bool(PERSIST_KEY_SUN_IS_RISE, s_sun_is_rise);
-  }
-
-  Tuple *rise_str_t = dict_find(iter, MESSAGE_KEY_SunRiseStr);
-  if (rise_str_t && rise_str_t->type == TUPLE_CSTRING) {
-    snprintf(s_sun_rise_buf, sizeof(s_sun_rise_buf), "%s", rise_str_t->value->cstring);
-    persist_write_string(PERSIST_KEY_SUN_RISE_STR, s_sun_rise_buf);
-  }
-
-  Tuple *set_str_t = dict_find(iter, MESSAGE_KEY_SunSetStr);
-  if (set_str_t && set_str_t->type == TUPLE_CSTRING) {
-    snprintf(s_sun_set_buf, sizeof(s_sun_set_buf), "%s", set_str_t->value->cstring);
-    persist_write_string(PERSIST_KEY_SUN_SET_STR, s_sun_set_buf);
   }
 
   Tuple *phone_bat_t = dict_find(iter, MESSAGE_KEY_PhoneBattery);
@@ -2223,9 +2461,15 @@ static void load_cached_data(void) {
   if (persist_exists(PERSIST_KEY_WEATHER_ICON)) {
     s_weather_icon = (int)persist_read_int(PERSIST_KEY_WEATHER_ICON);
   }
-  if (persist_exists(PERSIST_KEY_WEATHER_HOURLY)) {
-    persist_read_string(PERSIST_KEY_WEATHER_HOURLY, s_hourly_raw, sizeof(s_hourly_raw));
-    parse_hourly_forecast(s_hourly_raw);
+  if (persist_exists(PERSIST_KEY_WEATHER_HIGH)) {
+    s_weather_high = (int)persist_read_int(PERSIST_KEY_WEATHER_HIGH);
+  }
+  if (persist_exists(PERSIST_KEY_WEATHER_LOW)) {
+    s_weather_low = (int)persist_read_int(PERSIST_KEY_WEATHER_LOW);
+  }
+  if (persist_exists(PERSIST_KEY_WEATHER_DAILY)) {
+    persist_read_string(PERSIST_KEY_WEATHER_DAILY, s_daily_raw, sizeof(s_daily_raw));
+    parse_daily_forecast(s_daily_raw);
   }
   if (persist_exists(PERSIST_KEY_WEATHER_FEELS)) {
     s_weather_feels = (int)persist_read_int(PERSIST_KEY_WEATHER_FEELS);
@@ -2244,12 +2488,6 @@ static void load_cached_data(void) {
   }
   if (persist_exists(PERSIST_KEY_SUN_IS_RISE)) {
     s_sun_is_rise = persist_read_bool(PERSIST_KEY_SUN_IS_RISE);
-  }
-  if (persist_exists(PERSIST_KEY_SUN_RISE_STR)) {
-    persist_read_string(PERSIST_KEY_SUN_RISE_STR, s_sun_rise_buf, sizeof(s_sun_rise_buf));
-  }
-  if (persist_exists(PERSIST_KEY_SUN_SET_STR)) {
-    persist_read_string(PERSIST_KEY_SUN_SET_STR, s_sun_set_buf, sizeof(s_sun_set_buf));
   }
   if (persist_exists(PERSIST_KEY_CAL_TIME)) {
     persist_read_string(PERSIST_KEY_CAL_TIME, s_cal_time_buf, sizeof(s_cal_time_buf));
