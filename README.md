@@ -3,7 +3,26 @@
 A high-contrast daily briefing watchface for the **Pebble Time 2 (`emery`, 200×228, 64-color e-paper)**.
 
 <p align="center">
-  <img src="assets/docket-emery.png" alt="Docket running on Pebble Time 2 (emery)" width="200" />
+  <table>
+    <tr>
+      <td align="center">
+        <img src="assets/docket-midnight.png" alt="Midnight Cobalt theme" width="170" /><br />
+        <sub><b>Midnight Cobalt</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-daylight.png" alt="Paper Daylight theme" width="170" /><br />
+        <sub><b>Paper Daylight</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-forest.png" alt="Forest Tactile theme" width="170" /><br />
+        <sub><b>Forest Tactile</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-amber.png" alt="Retro Amber theme" width="170" /><br />
+        <sub><b>Retro Amber</b></sub>
+      </td>
+    </tr>
+  </table>
 </p>
 
 ## Features
