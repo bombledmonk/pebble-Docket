@@ -51,6 +51,7 @@
       "WeatherPrecip",
       "WeatherFeelsLike",
       "WeatherWind",
+      "WeatherWindDir",
       "WeatherCondition",
       "WeatherIcon",
       "WeatherDaily",

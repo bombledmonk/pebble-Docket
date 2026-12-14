@@ -69,6 +69,8 @@ typedef struct {
   int low;
   int rain;
   int icon;
+  int wind;
+  int wind_dir;
 } DailyForecast;
 
 typedef struct {
@@ -107,9 +109,10 @@ enum {
   PERSIST_KEY_CAL2_TITLE     = 27,
   PERSIST_KEY_CAL3_TIME      = 28,
   PERSIST_KEY_CAL3_TITLE     = 29,
-  PERSIST_KEY_WEATHER_DAILY  = 30,
   PERSIST_KEY_WEATHER_HIGH   = 31,
-  PERSIST_KEY_WEATHER_LOW    = 32
+  PERSIST_KEY_WEATHER_LOW    = 32,
+  PERSIST_KEY_WEATHER_WDIR   = 33,
+  PERSIST_KEY_WEATHER_DAILY  = 34
 };
 
 // Pebble 64-color high-contrast theme palette
@@ -273,7 +276,7 @@ static char s_temp_buf[12]            = "--°";
 static char s_cond_buf[24]            = "--/--";
 static char s_slot_bufs[SLOT_COUNT][16];
 static char s_sun_time_buf[12]        = "--:--";
-static char s_daily_raw[144]          = "";
+static char s_daily_raw[192]          = "";
 
 static char s_cal_time_buf[24]        = "CALENDAR";
 static char s_cal_title_buf[48]       = "Syncing calendar...";
@@ -313,6 +316,7 @@ static int s_weather_high             = 999;
 static int s_weather_low              = 999;
 static int s_weather_feels            = 999;
 static int s_weather_wind             = -1;
+static int s_weather_wind_dir         = -1;
 static int s_weather_precip           = -1;
 static int s_phone_battery            = -1;
 static bool s_sun_is_rise             = true;
@@ -392,7 +396,14 @@ static const char *weather_icon_name(int icon_code) {
   }
 }
 
-// Parse "MON,56,40,10,1|TUE,51,37,70,4|WED,60,44,0,2" into s_daily[]
+static const char *wind_dir_cardinal(int deg) {
+  static const char *dirs[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+  int norm = deg % 360;
+  if (norm < 0) norm += 360;
+  return dirs[((norm + 22) % 360) / 45];
+}
+
+// Parse "MON,56,40,10,1,14,315|..." into s_daily[]
 static void parse_daily_forecast(const char *packed) {
   s_daily_count = 0;
   if (!packed || packed[0] == '\0') return;
@@ -405,6 +416,8 @@ static void parse_daily_forecast(const char *packed) {
     d->low = 0;
     d->rain = 0;
     d->icon = WEATHER_ICON_CLEAR;
+    d->wind = -1;
+    d->wind_dir = -1;
 
     size_t di = 0;
     while (*p && *p != ',' && *p != '|') {
@@ -427,6 +440,16 @@ static void parse_daily_forecast(const char *packed) {
     if (*p == ',') p++;
 
     d->icon = atoi(p);
+    while (*p && *p != ',' && *p != '|') p++;
+    if (*p == ',') {
+      p++;
+      d->wind = atoi(p);
+      while (*p && *p != ',' && *p != '|') p++;
+      if (*p == ',') {
+        p++;
+        d->wind_dir = atoi(p);
+      }
+    }
     while (*p && *p != '|') p++;
     if (*p == '|') p++;
 
@@ -955,9 +978,38 @@ static void draw_overlay_header(GContext *ctx, const char *title) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 }
 
+// Crisp vector wind arrow pointing in the direction the wind is blowing (from_deg + 180)
+static void draw_wind_arrow(GContext *ctx, int cx, int cy, int from_deg, GColor color) {
+  int to_deg = (from_deg + 180) % 360;
+  if (to_deg < 0) to_deg += 360;
+
+  int32_t ang = (to_deg * TRIG_MAX_ANGLE) / 360;
+  int32_t dx = sin_lookup(ang);
+  int32_t dy = -cos_lookup(ang);
+
+  int tip_x  = cx + (int)((dx * 6) / TRIG_MAX_RATIO);
+  int tip_y  = cy + (int)((dy * 6) / TRIG_MAX_RATIO);
+  int tail_x = cx - (int)((dx * 6) / TRIG_MAX_RATIO);
+  int tail_y = cy - (int)((dy * 6) / TRIG_MAX_RATIO);
+
+  int32_t left_ang  = (((to_deg + 145) % 360) * TRIG_MAX_ANGLE) / 360;
+  int32_t right_ang = (((to_deg + 215) % 360) * TRIG_MAX_ANGLE) / 360;
+
+  int l_x = tip_x + (int)((sin_lookup(left_ang) * 5) / TRIG_MAX_RATIO);
+  int l_y = tip_y + (int)((-cos_lookup(left_ang) * 5) / TRIG_MAX_RATIO);
+  int r_x = tip_x + (int)((sin_lookup(right_ang) * 5) / TRIG_MAX_RATIO);
+  int r_y = tip_y + (int)((-cos_lookup(right_ang) * 5) / TRIG_MAX_RATIO);
+
+  graphics_context_set_stroke_color(ctx, color);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_line(ctx, GPoint(tail_x, tail_y), GPoint(tip_x, tip_y));
+  graphics_draw_line(ctx, GPoint(tip_x, tip_y), GPoint(l_x, l_y));
+  graphics_draw_line(ctx, GPoint(tip_x, tip_y), GPoint(r_x, r_y));
+}
+
 static int compute_weather_content_height(void) {
   int rows = s_daily_count > 0 ? s_daily_count : 1;
-  int h = 94 + rows * 36 + 10;
+  int h = 114 + rows * 50 + 10;
   if (h < DETAIL_VIEW_H) h = DETAIL_VIEW_H;
   return h;
 }
@@ -984,11 +1036,11 @@ static void weather_content_update_proc(Layer *layer, GContext *ctx) {
 
   const int right_pad = 7;
 
-  // ---- Today Hero Card (y = 5..88, 83px tall — matches Agenda card style) ----
+  // ---- Today Hero Card (y = 5..108, 103px tall — matches Agenda card style) ----
   graphics_context_set_fill_color(ctx, s_theme.card_bg);
-  graphics_fill_rect(ctx, GRect(PAD_X, 5, SCREEN_W - PAD_X - right_pad, 83), 4, GCornersAll);
+  graphics_fill_rect(ctx, GRect(PAD_X, 5, SCREEN_W - PAD_X - right_pad, 103), 4, GCornersAll);
   graphics_context_set_fill_color(ctx, s_theme.cal_accent);
-  graphics_fill_rect(ctx, GRect(PAD_X, 5, 4, 83), 2, GCornersLeft);
+  graphics_fill_rect(ctx, GRect(PAD_X, 5, 4, 103), 2, GCornersLeft);
 
   draw_weather_icon(ctx, 24, 28, s_weather_icon);
 
@@ -1013,43 +1065,62 @@ static void weather_content_update_proc(Layer *layer, GContext *ctx) {
   graphics_draw_text(ctx, hl_buf, f18, GRect(102, 29, 86, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  char meta_left[32];
-  if (s_weather_feels != 999 && s_weather_wind >= 0) {
-    snprintf(meta_left, sizeof(meta_left), "FL %d° %d%s",
-             s_weather_feels, s_weather_wind, s_use_metric ? "k" : "m");
-  } else if (s_weather_feels != 999) {
-    snprintf(meta_left, sizeof(meta_left), "FL %d°", s_weather_feels);
+  // Row 2 inside Today card: Feels-Like on left, Rain % on right
+  char fl_buf[24];
+  if (s_weather_feels != 999) {
+    snprintf(fl_buf, sizeof(fl_buf), "FL %d°", s_weather_feels);
   } else {
-    snprintf(meta_left, sizeof(meta_left), "FL --");
+    snprintf(fl_buf, sizeof(fl_buf), "FL --");
   }
-  graphics_context_set_text_color(ctx, s_theme.weather);
-  graphics_draw_text(ctx, meta_left, f18, GRect(14, 58, 100, 22),
+  graphics_context_set_text_color(ctx, s_theme.card_title);
+  graphics_draw_text(ctx, fl_buf, f18, GRect(14, 56, 84, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  char meta_right[24];
+  char rain_buf[24];
   if (s_weather_precip >= 0) {
-    snprintf(meta_right, sizeof(meta_right), "Rain %d%%", s_weather_precip);
+    snprintf(rain_buf, sizeof(rain_buf), "Rain %d%%", s_weather_precip);
   } else {
-    snprintf(meta_right, sizeof(meta_right), "Rain --");
+    snprintf(rain_buf, sizeof(rain_buf), "Rain --");
   }
-  graphics_draw_text(ctx, meta_right, f18, GRect(112, 58, 76, 22),
+  graphics_context_set_text_color(ctx, s_theme.weather);
+  graphics_draw_text(ctx, rain_buf, f18, GRect(98, 56, 90, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  // ---- Next 6 Days Forecast Rows (y = 94.., 36px per row, 18px bold) ----
+  // Row 3 inside Today card: Wind direction arrow + speed & cardinal
+  if (s_weather_wind >= 0) {
+    if (s_weather_wind_dir >= 0) {
+      draw_wind_arrow(ctx, 21, 91, s_weather_wind_dir, s_theme.sun);
+    }
+    char wind_buf[32];
+    if (s_weather_wind_dir >= 0) {
+      snprintf(wind_buf, sizeof(wind_buf), "%d %s %s",
+               s_weather_wind, s_use_metric ? "km/h" : "mph",
+               wind_dir_cardinal(s_weather_wind_dir));
+    } else {
+      snprintf(wind_buf, sizeof(wind_buf), "Wind %d %s",
+               s_weather_wind, s_use_metric ? "km/h" : "mph");
+    }
+    graphics_context_set_text_color(ctx, s_theme.weather);
+    graphics_draw_text(ctx, wind_buf, f18, GRect(34, 79, 152, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
+
+  // ---- Next 6 Days Forecast Rows (y = 114.., 50px per 2-line row, 18px bold) ----
   if (s_daily_count > 0) {
     for (int i = 0; i < s_daily_count; i++) {
-      int row_y = 94 + i * 36;
+      int row_y = 114 + i * 50;
       if (i > 0) {
         graphics_context_set_stroke_color(ctx, s_theme.divider);
         graphics_context_set_stroke_width(ctx, 1);
         graphics_draw_line(ctx, GPoint(PAD_X, row_y), GPoint(SCREEN_W - right_pad, row_y));
       }
 
+      // Line 1: Day, Weather Icon, High/Low, Rain %
       graphics_context_set_text_color(ctx, s_theme.sun);
-      graphics_draw_text(ctx, s_daily[i].day, f18, GRect(6, row_y + 5, 44, 22),
+      graphics_draw_text(ctx, s_daily[i].day, f18, GRect(6, row_y + 3, 44, 22),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-      draw_weather_icon(ctx, 60, row_y + 18, s_daily[i].icon);
+      draw_weather_icon(ctx, 60, row_y + 15, s_daily[i].icon);
 
       char d_hl[32];
       if (s_daily[i].high >= 100 || s_daily[i].low <= -10) {
@@ -1058,18 +1129,37 @@ static void weather_content_update_proc(Layer *layer, GContext *ctx) {
         snprintf(d_hl, sizeof(d_hl), "%d°/%d°", s_daily[i].high, s_daily[i].low);
       }
       graphics_context_set_text_color(ctx, s_theme.text_main);
-      graphics_draw_text(ctx, d_hl, f18, GRect(76, row_y + 5, 72, 22),
+      graphics_draw_text(ctx, d_hl, f18, GRect(76, row_y + 3, 72, 22),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
       char d_rain[16];
       snprintf(d_rain, sizeof(d_rain), "%d%%", s_daily[i].rain);
       graphics_context_set_text_color(ctx, s_theme.weather);
-      graphics_draw_text(ctx, d_rain, f18, GRect(146, row_y + 5, 46, 22),
+      graphics_draw_text(ctx, d_rain, f18, GRect(146, row_y + 3, 46, 22),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+
+      // Line 2: Wind direction arrow + speed & cardinal
+      if (s_daily[i].wind >= 0) {
+        if (s_daily[i].wind_dir >= 0) {
+          draw_wind_arrow(ctx, 60, row_y + 37, s_daily[i].wind_dir, s_theme.weather);
+        }
+        char d_wind[32];
+        if (s_daily[i].wind_dir >= 0) {
+          snprintf(d_wind, sizeof(d_wind), "%d %s %s",
+                   s_daily[i].wind, s_use_metric ? "km/h" : "mph",
+                   wind_dir_cardinal(s_daily[i].wind_dir));
+        } else {
+          snprintf(d_wind, sizeof(d_wind), "%d %s",
+                   s_daily[i].wind, s_use_metric ? "km/h" : "mph");
+        }
+        graphics_context_set_text_color(ctx, s_theme.text_muted);
+        graphics_draw_text(ctx, d_wind, f18, GRect(76, row_y + 25, 114, 22),
+                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      }
     }
   } else {
     graphics_context_set_text_color(ctx, s_theme.text_muted);
-    graphics_draw_text(ctx, "Syncing 7-day...", f18, GRect(10, 124, 180, 24),
+    graphics_draw_text(ctx, "Syncing 7-day...", f18, GRect(10, 140, 180, 24),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
@@ -2259,6 +2349,12 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     persist_write_int(PERSIST_KEY_WEATHER_WIND, s_weather_wind);
   }
 
+  Tuple *wdir_t = dict_find(iter, MESSAGE_KEY_WeatherWindDir);
+  if (wdir_t) {
+    s_weather_wind_dir = (int)wdir_t->value->int32;
+    persist_write_int(PERSIST_KEY_WEATHER_WDIR, s_weather_wind_dir);
+  }
+
   Tuple *precip_t = dict_find(iter, MESSAGE_KEY_WeatherPrecip);
   if (precip_t) {
     s_weather_precip = (int)precip_t->value->int32;
@@ -2476,6 +2572,9 @@ static void load_cached_data(void) {
   }
   if (persist_exists(PERSIST_KEY_WEATHER_WIND)) {
     s_weather_wind = (int)persist_read_int(PERSIST_KEY_WEATHER_WIND);
+  }
+  if (persist_exists(PERSIST_KEY_WEATHER_WDIR)) {
+    s_weather_wind_dir = (int)persist_read_int(PERSIST_KEY_WEATHER_WDIR);
   }
   if (persist_exists(PERSIST_KEY_WEATHER_RAIN)) {
     s_weather_precip = (int)persist_read_int(PERSIST_KEY_WEATHER_RAIN);

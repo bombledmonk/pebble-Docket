@@ -138,7 +138,7 @@ function dayNameFromIsoDate(dateStr) {
   return DAY_NAMES[d.getDay()];
 }
 
-// Pack next 6 forecast days (indices 1..6) -> "MON,56,40,10,1|TUE,51,37,70,4|..."
+// Pack next 6 forecast days (indices 1..6) -> "MON,56,40,10,1,14,315|..."
 function packDailyForecast(daily) {
   if (!daily || !daily.time || !daily.temperature_2m_max || !daily.temperature_2m_min) return '';
   var parts = [];
@@ -148,7 +148,9 @@ function packDailyForecast(daily) {
     var lo = Math.round(daily.temperature_2m_min[i]);
     var rain = daily.precipitation_probability_max ? Math.round(daily.precipitation_probability_max[i] || 0) : 0;
     var icon = daily.weather_code ? mapWmoWeather(daily.weather_code[i]).icon : 1;
-    parts.push(day + ',' + hi + ',' + lo + ',' + rain + ',' + icon);
+    var wind = daily.wind_speed_10m_max ? Math.round(daily.wind_speed_10m_max[i] || 0) : 0;
+    var wdir = daily.wind_direction_10m_dominant ? Math.round(daily.wind_direction_10m_dominant[i] || 0) : 0;
+    parts.push(day + ',' + hi + ',' + lo + ',' + rain + ',' + icon + ',' + wind + ',' + wdir);
   }
   return parts.join('|');
 }
@@ -168,8 +170,8 @@ function fetchWeatherForCoords(lat, lon) {
     encodeURIComponent(lat) +
     '&longitude=' +
     encodeURIComponent(lon) +
-    '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m' +
-    '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,sunrise,sunset' +
+    '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m' +
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,wind_speed_10m_max,wind_direction_10m_dominant,sunrise,sunset' +
     '&forecast_days=7&timezone=auto&temperature_unit=' +
     unitParam +
     '&wind_speed_unit=' +
@@ -190,6 +192,9 @@ function fetchWeatherForCoords(lat, lon) {
       var wind = data.current.wind_speed_10m !== undefined
         ? Math.round(data.current.wind_speed_10m)
         : 0;
+      var windDir = data.current.wind_direction_10m !== undefined
+        ? Math.round(data.current.wind_direction_10m)
+        : 0;
       var mapped = mapWmoWeather(data.current.weather_code);
       var hi = data.daily && data.daily.temperature_2m_max ? Math.round(data.daily.temperature_2m_max[0]) : temp;
       var lo = data.daily && data.daily.temperature_2m_min ? Math.round(data.daily.temperature_2m_min[0]) : temp;
@@ -209,6 +214,7 @@ function fetchWeatherForCoords(lat, lon) {
         WeatherPrecip: precip,
         WeatherFeelsLike: feels,
         WeatherWind: wind,
+        WeatherWindDir: windDir,
         WeatherCondition: subline,
         WeatherIcon: mapped.icon,
         WeatherDaily: dailyPacked,
