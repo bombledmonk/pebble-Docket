@@ -34,8 +34,16 @@ A high-contrast daily briefing watchface for the **Pebble Time 2 (`emery`, 200×
 - **Quiet Time Awareness:** Automatically suppresses Bluetooth-disconnect vibrations while Pebble Quiet Time is active.
 - **Phone Settings (`@rebble/clay`):** 4 high-contrast 64-color themes (*Midnight Cobalt*, *Paper Daylight*, *Forest Tactile*, *Retro Amber*), 4 configurable slot pickers, Imperial/Metric units (°F/mi/mph or °C/km/km/h), manual city, BT-disconnect alert toggle, and optional calendar filter.
 
+## Docket Touch (Companion Watchapp)
+Because PebbleOS reserves `TouchService` for watchapps (`watchface: false`), this repo also includes **[`docket-app/`](docket-app/)** (**Docket Touch**), a standalone watchapp with a separate UUID that mirrors Docket's exact layout and adds native touchscreen & button overlays:
+- **Tap Weather** (or press **Up**) → Hourly Weather Forecast (feels-like, wind, rain %, 4-checkpoint hourly bars, sunrise/sunset)
+- **Tap Steps / HR / Stats** (or press **Select**) → 12-hour Steps bar chart & 6-hour Heart Rate sparkline
+- **Tap Calendar Card** (or press **Down**) → 3-Event Agenda with time range & meeting location
+- **Swipe Left/Right** on any overlay to cycle views; **Tap** or press **Back** to return to the clock (10s auto-return). You can leave it open as your live clock or assign it to a **Quick Launch** button hold.
+
 ## Project Structure
-- `package.json` — Pebble Manifest V2 config targeting `emery` with `@rebble/clay` and `Location`, `Calendar`, and Open-Meteo `Internet` permissions
+- `package.json` — Pebble Manifest V2 config for **Docket** (`watchface: true`, `emery`)
+- `docket-app/` — Companion **Docket Touch** watchapp (`watchface: false`, separate UUID) with native `TouchService` & button overlays
 - `wscript` — Pebble SDK Waf build script
 - `src/c/main.c` — Native C watchface (4 themes, 4 configurable slots, vector icons, Health Steps/HR/Sleep/Distance/Active/Calories, Quiet Time, Quick View, persistent cache)
 - `src/pkjs/config.js` — Clay settings page schema

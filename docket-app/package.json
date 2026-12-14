@@ -1,0 +1,84 @@
+{
+  "name": "pebble-docket-touch",
+  "author": "Ben Hest",
+  "version": "1.0.0",
+  "description": "Touch-enabled daily briefing watchapp companion for Docket on Pebble Time 2 (emery) with tap-to-expand Weather, Health Graphs, and 3-Event Agenda overlays.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bombledmonk/pebble-Docket.git"
+  },
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {
+    "@rebble/clay": "^1.1.0"
+  },
+  "pebble": {
+    "displayName": "Docket Touch",
+    "uuid": "7b9f4e2a-8c31-4d6e-a512-9f3c1e8b4028",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "capabilities": [
+      "configurable",
+      "health",
+      "location"
+    ],
+    "usesPermissions": [
+      "Location",
+      "Calendar",
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "api.open-meteo.com",
+            "geocoding-api.open-meteo.com"
+          ]
+        }
+      }
+    ],
+    "messageKeys": [
+      "WeatherTemp",
+      "WeatherHigh",
+      "WeatherLow",
+      "WeatherPrecip",
+      "WeatherFeelsLike",
+      "WeatherWind",
+      "WeatherCondition",
+      "WeatherIcon",
+      "WeatherHourly",
+      "SunTime",
+      "SunIsRise",
+      "SunRiseStr",
+      "SunSetStr",
+      "PhoneBattery",
+      "UseMetric",
+      "CalendarTime",
+      "CalendarTitle",
+      "CalendarRange",
+      "CalendarLocation",
+      "Cal2Time",
+      "Cal2Title",
+      "Cal3Time",
+      "Cal3Title",
+      "ColorTheme",
+      "Slot1",
+      "Slot2",
+      "Slot3",
+      "Slot4",
+      "BtVibe",
+      "TouchEnabled",
+      "RequestRefresh"
+    ],
+    "resources": {
+      "media": []
+    }
+  }
+}
