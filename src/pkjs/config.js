@@ -145,17 +145,6 @@ module.exports = [
         }
       },
       {
-        type: 'input',
-        id: 'CalendarUrl',
-        defaultValue: '',
-        label: 'Custom .ics URL Override (Optional)',
-        description: 'Only needed if you want to pull from a web iCal (.ics) feed instead of your phone calendar.',
-        attributes: {
-          placeholder: 'Leave blank to use phone calendar',
-          type: 'url'
-        }
-      },
-      {
         type: 'select',
         id: 'Calendar24h',
         defaultValue: '12',

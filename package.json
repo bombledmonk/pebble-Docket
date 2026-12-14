@@ -34,8 +34,16 @@
     ],
     "usesPermissions": [
       "Location",
-      "Internet",
-      "Calendar"
+      "Calendar",
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "api.open-meteo.com",
+            "geocoding-api.open-meteo.com"
+          ]
+        }
+      }
     ],
     "messageKeys": [
       "WeatherTemp",

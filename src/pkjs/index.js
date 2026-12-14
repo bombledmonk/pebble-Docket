@@ -3,12 +3,12 @@
 //   - Clay phone settings page (@rebble/clay) with 4 configurable stat slots
 //   - Rich Open-Meteo weather (current, feels-like, Hi/Lo, rain %, wind, sunrise/sunset)
 //   - Native Phone Battery plugin (phone/phone_state)
-//   - Native Phone Calendar plugin (calendar/event) + optional .ics URL override
+//   - Native Phone Calendar plugin (calendar/event)
 // ============================================================================
 
 var Clay = require('@rebble/clay');
 var clayConfig = require('./config');
-var ics = require('./ics');
+var calendar = require('./calendar');
 
 var clay = new Clay(clayConfig, null, { autoHandleEvents: false });
 
@@ -22,7 +22,6 @@ function loadPhoneSettings() {
     TempUnit: 'F',
     ManualLocation: '',
     CalendarFilter: '',
-    CalendarUrl: '',
     Calendar24h: '12'
   };
   try {
@@ -33,7 +32,6 @@ function loadPhoneSettings() {
       TempUnit: parsed.TempUnit || defaults.TempUnit,
       ManualLocation: typeof parsed.ManualLocation === 'string' ? parsed.ManualLocation.trim() : '',
       CalendarFilter: typeof parsed.CalendarFilter === 'string' ? parsed.CalendarFilter.trim() : '',
-      CalendarUrl: typeof parsed.CalendarUrl === 'string' ? parsed.CalendarUrl.trim() : '',
       Calendar24h: parsed.Calendar24h || defaults.Calendar24h
     };
   } catch (e) {
@@ -286,75 +284,17 @@ function startPhoneStateSubscription() {
 }
 
 // ----------------------------------------------------------------------------
-// Next Calendar Appointment: Native Phone Calendar Plugin + .ics fallback
+// Native Phone Calendar Plugin (calendar/event)
 // ----------------------------------------------------------------------------
-function extractTextProp(prop) {
-  if (!prop) return '';
-  if (prop.longText && prop.longText.text) return prop.longText.text;
-  if (prop.shortText && prop.shortText.text) return prop.shortText.text;
-  return '';
-}
-
-function extractTimestampMs(prop) {
-  if (!prop || !prop.timestamp || prop.timestamp.value === undefined || prop.timestamp.value === null) {
-    return null;
-  }
-  var val = Number(prop.timestamp.value);
-  if (isNaN(val)) return null;
-  return val < 1000000000000 ? val * 1000 : val;
-}
-
 function pushNextFromPluginInstances(instances) {
   var settings = loadPhoneSettings();
   var use24h = settings.Calendar24h === '24';
-  var filterLower = (settings.CalendarFilter || '').toLowerCase();
   var now = new Date();
-  var cutoffStartMs = now.getTime() - 10 * 60 * 1000;
+  var nextEvt = calendar.selectNextEvent(instances, now, settings.CalendarFilter);
 
-  var candidates = [];
-  for (var i = 0; i < (instances || []).length; i++) {
-    var props = instances[i].properties || {};
-    var title = extractTextProp(props.name) || 'Busy';
-    var calName = extractTextProp(props.calendar);
-    if (filterLower && calName.toLowerCase().indexOf(filterLower) === -1) {
-      continue;
-    }
-
-    var allDay = !!(props.all_day && props.all_day.boolean && props.all_day.boolean.value);
-    var startMs = extractTimestampMs(props.starts_at);
-    var endMs = extractTimestampMs(props.ends_at);
-    if (startMs === null) continue;
-    if (endMs === null) {
-      endMs = startMs + (allDay ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000);
-    }
-
-    if (endMs <= now.getTime()) continue;
-    if (!allDay && startMs < cutoffStartMs) continue;
-
-    candidates.push({
-      start: new Date(startMs),
-      end: new Date(endMs),
-      allDay: allDay,
-      title: title
-    });
-  }
-
-  candidates.sort(function (a, b) {
-    var aAllDayStarted = a.allDay && a.start.getTime() <= now.getTime();
-    var bAllDayStarted = b.allDay && b.start.getTime() <= now.getTime();
-    if (aAllDayStarted !== bAllDayStarted) {
-      return aAllDayStarted ? 1 : -1;
-    }
-    if (a.start.getTime() !== b.start.getTime()) {
-      return a.start.getTime() - b.start.getTime();
-    }
-    return (a.allDay ? 1 : 0) - (b.allDay ? 1 : 0);
-  });
-
-  if (candidates.length > 0) {
-    var nextEvt = candidates[0];
+  if (nextEvt) {
     sendToWatch({
-      CalendarTime: ics.formatEventTimeLabel(nextEvt, now, use24h),
+      CalendarTime: calendar.formatEventTimeLabel(nextEvt, now, use24h),
       CalendarTitle: nextEvt.title.slice(0, 44)
     });
   } else {
@@ -365,27 +305,21 @@ function pushNextFromPluginInstances(instances) {
   }
 }
 
-function stopPhoneCalendarSubscription() {
-  if (calendarSub && typeof calendarSub.unsubscribe === 'function') {
-    try {
-      calendarSub.unsubscribe();
-    } catch (e) {
-      console.log('Calendar unsubscribe error:', e);
-    }
-  }
-  calendarSub = null;
-}
-
 function startPhoneCalendarSubscription() {
   if (typeof Pebble.subscribeToSource !== 'function') {
     sendToWatch({
       CalendarTime: 'CALENDAR',
-      CalendarTitle: 'Add .ics in settings'
+      CalendarTitle: 'Requires Pebble app 2+'
     });
     return;
   }
 
-  stopPhoneCalendarSubscription();
+  if (calendarSub) {
+    if (latestPluginInstances !== null) {
+      pushNextFromPluginInstances(latestPluginInstances);
+    }
+    return;
+  }
 
   try {
     calendarSub = Pebble.subscribeToSource({
@@ -394,9 +328,7 @@ function startPhoneCalendarSubscription() {
       properties: ['name', 'location', 'starts_at', 'ends_at', 'all_day', 'calendar'],
       onData: function (envelope) {
         latestPluginInstances = (envelope && envelope.instances) ? envelope.instances : [];
-        if (!loadPhoneSettings().CalendarUrl) {
-          pushNextFromPluginInstances(latestPluginInstances);
-        }
+        pushNextFromPluginInstances(latestPluginInstances);
       },
       onError: function (err) {
         console.log('Phone calendar plugin error:', JSON.stringify(err));
@@ -411,78 +343,9 @@ function startPhoneCalendarSubscription() {
   }
 }
 
-function fetchCalendarFromUrl(url, use24h) {
-  if (url.indexOf('webcal://') === 0) {
-    url = 'https://' + url.slice('webcal://'.length);
-  }
-
-  var xhr = new XMLHttpRequest();
-  xhr.onload = function () {
-    if (xhr.status !== 200) {
-      sendToWatch({
-        CalendarTime: 'CALENDAR ERR',
-        CalendarTitle: 'HTTP ' + xhr.status
-      });
-      return;
-    }
-
-    var body = xhr.responseText || '';
-    var trimmed = body.trim();
-
-    if (trimmed.charAt(0) === '{') {
-      try {
-        var jsonEvt = JSON.parse(trimmed);
-        sendToWatch({
-          CalendarTime: jsonEvt.timeLabel || 'UPCOMING',
-          CalendarTitle: jsonEvt.title || 'Untitled event'
-        });
-      } catch (e) {
-        console.log('Calendar JSON parse error:', e);
-      }
-      return;
-    }
-
-    var now = new Date();
-    var nextEvt = ics.findNextEvent(body, now);
-    if (nextEvt) {
-      sendToWatch({
-        CalendarTime: ics.formatEventTimeLabel(nextEvt, now, use24h),
-        CalendarTitle: nextEvt.title.slice(0, 44)
-      });
-    } else {
-      sendToWatch({
-        CalendarTime: 'CLEAR WEEK',
-        CalendarTitle: 'No upcoming events'
-      });
-    }
-  };
-  xhr.onerror = function () {
-    console.log('Calendar network error');
-  };
-  xhr.open('GET', url);
-  xhr.send();
-}
-
-function fetchNextAppointment() {
-  var settings = loadPhoneSettings();
-  var use24h = settings.Calendar24h === '24';
-
-  if (settings.CalendarUrl) {
-    stopPhoneCalendarSubscription();
-    fetchCalendarFromUrl(settings.CalendarUrl, use24h);
-    return;
-  }
-
-  if (!calendarSub) {
-    startPhoneCalendarSubscription();
-  } else if (latestPluginInstances !== null) {
-    pushNextFromPluginInstances(latestPluginInstances);
-  }
-}
-
 function refreshAll() {
   fetchWeather();
-  fetchNextAppointment();
+  startPhoneCalendarSubscription();
   startPhoneStateSubscription();
 }
 
@@ -507,9 +370,6 @@ Pebble.addEventListener('webviewclosed', function (e) {
   }
   if (rawSettings.CalendarFilter && typeof rawSettings.CalendarFilter.value === 'string') {
     phoneSettings.CalendarFilter = rawSettings.CalendarFilter.value.trim();
-  }
-  if (rawSettings.CalendarUrl && typeof rawSettings.CalendarUrl.value === 'string') {
-    phoneSettings.CalendarUrl = rawSettings.CalendarUrl.value.trim();
   }
   if (rawSettings.Calendar24h && rawSettings.Calendar24h.value) {
     phoneSettings.Calendar24h = rawSettings.Calendar24h.value;

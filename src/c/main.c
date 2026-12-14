@@ -9,7 +9,7 @@
 //   - High-contrast Open-Meteo weather (temp, Hi/Lo, rain %, custom icons)
 //   - 4 fully configurable stat slots (Steps, HR, Phone Battery, Sunrise/Sunset,
 //     Feels-Like, Rain %, Wind, Sleep, Distance, Active Mins, Calories, or Off)
-//   - High-contrast Next Calendar Appointment card (Phone Calendar + .ics)
+//   - High-contrast Next Calendar Appointment card (Phone Calendar plugin)
 //   - Clay settings with 4 high-contrast 64-color themes
 // ============================================================================
 
