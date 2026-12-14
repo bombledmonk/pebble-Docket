@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Docket — Pebble Time 2 (emery) 200x228 Mockup</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+      color: var(--foreground, #e4e4e7);
+    }
+
+    .layout {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      align-items: flex-start;
+      max-width: 712px;
+    }
+
+    /* Watch hardware bezel */
+    .watch-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      flex: 0 0 auto;
+      padding: 0 8px;
+    }
+
+    .pebble-casing {
+      position: relative;
+      padding: 18px 18px 20px 18px;
+      border-radius: 28px;
+      background: linear-gradient(145deg, #3a3d42 0%, #1f2124 55%, #141518 100%);
+      box-shadow:
+        0 14px 32px rgba(0, 0, 0, 0.45),
+        inset 0 1px 1px rgba(255, 255, 255, 0.2),
+        inset 0 -2px 4px rgba(0, 0, 0, 0.6);
+      border: 1px solid #484c52;
+    }
+
+    /* Hardware buttons (Left: Back; Right: Up, Select, Down) */
+    .btn-hw {
+      position: absolute;
+      width: 5px;
+      border-radius: 2px;
+      background: linear-gradient(180deg, #565b63, #2b2e33);
+      border: 1px solid #18191c;
+    }
+    .btn-back   { left: -6px;  top: 76px;  height: 40px; }
+    .btn-up     { right: -6px; top: 54px;  height: 36px; }
+    .btn-select { right: -6px; top: 108px; height: 42px; }
+    .btn-down   { right: -6px; top: 168px; height: 36px; }
+
+    .bezel-inner {
+      padding: 10px;
+      border-radius: 14px;
+      background: #0c0d0f;
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.9);
+      position: relative;
+    }
+
+    .screen-wrap {
+      position: relative;
+      width: 200px;
+      height: 228px;
+      overflow: hidden;
+      border-radius: 3px;
+      background: #000000;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    canvas#watch {
+      display: block;
+      width: 200px;
+      height: 228px;
+      image-rendering: pixelated;
+    }
+
+    .epaper-sheen {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(255, 255, 255, 0.02) 0px,
+          rgba(255, 255, 255, 0.02) 1px,
+          transparent 1px,
+          transparent 2px
+        ),
+        linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, transparent 45%, rgba(0, 0, 0, 0.12) 100%);
+      transition: opacity 0.2s;
+    }
+
+    .spec-caption {
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 11px;
+      color: var(--muted-foreground, #a1a1aa);
+      text-align: center;
+    }
+
+    /* Interactive control panel */
+    .controls {
+      flex: 1 1 320px;
+      min-width: 280px;
+      background: var(--card, #18181b);
+      border: 1px solid var(--border, #27272a);
+      border-radius: var(--radius, 10px);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .ctrl-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1px solid var(--border, #27272a);
+      padding-bottom: 8px;
+    }
+
+    .ctrl-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .ctrl-badge {
+      font-family: var(--font-mono, monospace);
+      font-size: 11px;
+      color: var(--muted-foreground, #a1a1aa);
+    }
+
+    .ctrl-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .ctrl-row-inline {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted-foreground, #a1a1aa);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .val-readout {
+      font-family: var(--font-mono, monospace);
+      color: var(--foreground, #f4f4f5);
+    }
+
+    .pill-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    button.pill {
+      appearance: none;
+      border: 1px solid var(--border, #3f3f46);
+      background: var(--secondary, #27272a);
+      color: var(--foreground, #e4e4e7);
+      font-size: 12px;
+      padding: 5px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    button.pill:hover {
+      border-color: var(--primary, #3b82f6);
+    }
+
+    button.pill.active {
+      background: var(--primary, #2563eb);
+      color: var(--primary-foreground, #ffffff);
+      border-color: var(--primary, #2563eb);
+    }
+
+    select, input[type="text"] {
+      width: 100%;
+      background: var(--secondary, #27272a);
+      color: var(--foreground, #f4f4f5);
+      border: 1px solid var(--border, #3f3f46);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      font-family: inherit;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--primary, #3b82f6);
+      margin: 2px 0;
+    }
+
+    .toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <!-- Pebble Time 2 Bezel + Exact 200x228 Canvas -->
+    <div class="watch-col">
+      <div class="pebble-casing">
+        <div class="btn-hw btn-back" title="Back"></div>
+        <div class="btn-hw btn-up" title="Up"></div>
+        <div class="btn-hw btn-select" title="Select"></div>
+        <div class="btn-hw btn-down" title="Down"></div>
+        <div class="bezel-inner">
+          <div class="screen-wrap" id="screenWrap">
+            <canvas id="watch" width="200" height="228"></canvas>
+            <div class="epaper-sheen" id="sheen"></div>
+          </div>
+        </div>
+      </div>
+      <div class="spec-caption">emery · 200×228 · 64-color GColor</div>
+    </div>
+
+    <!-- Interactive Controls -->
+    <div class="controls">
+      <div class="ctrl-header">
+        <h2 class="ctrl-title">Docket — Live Mockup</h2>
+        <span class="ctrl-badge">src/c/main.c</span>
+      </div>
+
+      <div class="ctrl-row">
+        <label>64-Color Theme Palette</label>
+        <div class="pill-group" id="themePills">
+          <button class="pill active" data-theme="midnight">Midnight Cobalt</button>
+          <button class="pill" data-theme="daylight">Paper Daylight</button>
+          <button class="pill" data-theme="forest">Forest Tactile</button>
+          <button class="pill" data-theme="amber">Retro Amber</button>
+        </div>
+      </div>
+
+      <div class="ctrl-row-inline">
+        <div class="ctrl-row">
+          <label>Weather</label>
+          <select id="weatherSelect">
+            <option value="1" selected>Clear (Sun)</option>
+            <option value="2">Partly Cloudy</option>
+            <option value="3">Cloudy</option>
+            <option value="4">Rain</option>
+            <option value="5">Storm</option>
+            <option value="6">Snow</option>
+          </select>
+        </div>
+        <div class="ctrl-row">
+          <label>Temp <span class="val-readout" id="tempVal">72°</span></label>
+          <input type="range" id="tempRange" min="-10" max="110" value="72" />
+        </div>
+      </div>
+
+      <div class="ctrl-row-inline">
+        <div class="ctrl-row">
+          <label>Heart Rate <span class="val-readout" id="hrVal">68 BPM</span></label>
+          <input type="range" id="hrRange" min="48" max="175" value="68" />
+        </div>
+        <div class="ctrl-row">
+          <label>Steps <span class="val-readout" id="stepsVal">7,420</span></label>
+          <input type="range" id="stepsRange" min="0" max="15000" step="100" value="7420" />
+        </div>
+      </div>
+
+      <div class="ctrl-row-inline">
+        <div class="ctrl-row">
+          <label>Battery <span class="val-readout" id="batVal">85%</span></label>
+          <input type="range" id="batRange" min="5" max="100" value="85" />
+        </div>
+        <div class="ctrl-row">
+          <label>Next Appointment</label>
+          <input type="text" id="calInput" value="Design Sync" maxlength="32" />
+        </div>
+      </div>
+
+      <div class="ctrl-row">
+        <label>Watch States</label>
+        <div class="toggles">
+          <button class="pill active" id="btn12h">12h</button>
+          <button class="pill active" id="btnBt">BT On</button>
+          <button class="pill" id="btnQuiet">Quiet Time</button>
+          <button class="pill" id="btnCharging">Charging</button>
+          <button class="pill" id="btnQuickView">Quick View</button>
+          <button class="pill" id="btnScale">1.5× Zoom</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Authentic Pebble 64-color GColor palettes (channels strictly 00, 55, AA, FF)
+    const THEMES = {
+      midnight: {
+        bg:        '#000000', // GColorBlack
+        textMain:  '#FFFFFF', // GColorWhite
+        textMuted: '#AAAAAA', // GColorLightGray
+        divider:   '#555555', // GColorDarkGray
+        weather:   '#55AAFF', // GColorPictonBlue
+        hr:        '#FF5555', // GColorSunsetOrange
+        steps:     '#55FF00', // GColorBrightGreen
+        stepsTrk:  '#555555', // GColorDarkGray
+        cardBg:    '#000055', // GColorOxfordBlue
+        calAccent: '#FFAA00', // GColorChromeYellow
+        batOk:     '#55FF00', // GColorBrightGreen
+        batWarn:   '#FFFF00', // GColorYellow
+        batLow:    '#FF0000', // GColorRed
+        cloud:     '#FFFFFF',
+        cloudDark: '#AAAAAA'
+      },
+      daylight: {
+        bg:        '#FFFFFF', // GColorWhite
+        textMain:  '#000000', // GColorBlack
+        textMuted: '#555555', // GColorDarkGray
+        divider:   '#AAAAAA', // GColorLightGray
+        weather:   '#0055AA', // GColorCobaltBlue
+        hr:        '#AA0000', // GColorDarkCandyAppleRed
+        steps:     '#00AA00', // GColorIslamicGreen
+        stepsTrk:  '#AAAAAA', // GColorLightGray
+        cardBg:    '#AAAAAA', // GColorLightGray
+        calAccent: '#AA5500', // GColorWindsorTan
+        batOk:     '#00AA00', // GColorIslamicGreen
+        batWarn:   '#AA5500', // GColorWindsorTan
+        batLow:    '#FF0000', // GColorRed
+        cloud:     '#555555',
+        cloudDark: '#555555'
+      },
+      forest: {
+        bg:        '#000000', // GColorBlack
+        textMain:  '#FFFFFF', // GColorWhite
+        textMuted: '#AAAAAA', // GColorLightGray
+        divider:   '#005500', // GColorDarkGreen
+        weather:   '#55FFAA', // GColorMediumAquamarine
+        hr:        '#FF5555', // GColorSunsetOrange
+        steps:     '#AAFF55', // GColorInchworm
+        stepsTrk:  '#005500', // GColorDarkGreen
+        cardBg:    '#005500', // GColorDarkGreen
+        calAccent: '#AAFF55', // GColorInchworm
+        batOk:     '#55FF00', // GColorBrightGreen
+        batWarn:   '#FFFF00', // GColorYellow
+        batLow:    '#FF0000', // GColorRed
+        cloud:     '#FFFFFF',
+        cloudDark: '#AAAAAA'
+      },
+      amber: {
+        bg:        '#000000', // GColorBlack
+        textMain:  '#FFAA00', // GColorChromeYellow
+        textMuted: '#AA5500', // GColorWindsorTan
+        divider:   '#550000', // GColorBulgarianRose
+        weather:   '#FFFF55', // GColorIcterine
+        hr:        '#FF5500', // GColorOrange
+        steps:     '#AAFF00', // GColorSpringBud
+        stepsTrk:  '#550000', // GColorBulgarianRose
+        cardBg:    '#550000', // GColorBulgarianRose
+        calAccent: '#FFFF00', // GColorYellow
+        batOk:     '#AAFF00', // GColorSpringBud
+        batWarn:   '#FFAA00', // GColorChromeYellow
+        batLow:    '#FF0000', // GColorRed
+        cloud:     '#FFAA55',
+        cloudDark: '#AA5500'
+      }
+    };
+
+    const WEATHER_LABELS = {
+      1: 'Clear',
+      2: 'Partly Cl.',
+      3: 'Cloudy',
+      4: 'Rain',
+      5: 'Storm',
+      6: 'Snow'
+    };
+
+    const STEP_GOAL = 10000;
+
+    const state = {
+      theme: 'midnight',
+      weatherIcon: 1,
+      temp: 72,
+      hr: 68,
+      steps: 7420,
+      battery: 85,
+      charging: false,
+      bt: true,
+      quietTime: false,
+      use12h: true,
+      quickView: false,
+      zoom: false,
+      calTitle: 'Design Sync',
+      calTime: 'IN 25M · 2:30 PM'
+    };
+
+    const canvas = document.getElementById('watch');
+    const ctx = canvas.getContext('2d');
+
+    function fillCircle(cx, cy, r, color) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawLine(x1, y1, x2, y2, color, width = 1) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(x1 + 0.5, y1 + 0.5);
+      ctx.lineTo(x2 + 0.5, y2 + 0.5);
+      ctx.stroke();
+    }
+
+    function fillRoundRect(x, y, w, h, r, color) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.fill();
+    }
+
+    function drawBattery(t, x, y, pct, charging) {
+      ctx.strokeStyle = t.textMuted;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, 21, 9);
+      ctx.fillStyle = t.textMuted;
+      ctx.fillRect(x + 22, y + 3, 2, 4);
+
+      let fill = t.batOk;
+      if (pct <= 20) fill = t.batLow;
+      else if (pct <= 40) fill = t.batWarn;
+      if (charging) fill = t.weather;
+
+      const fillW = Math.max(2, Math.min(18, Math.floor((pct * 18) / 100)));
+      ctx.fillStyle = fill;
+      ctx.fillRect(x + 2, y + 2, fillW, 6);
+    }
+
+    function drawWeatherIcon(t, cx, cy, code) {
+      if (code === 1) {
+        fillCircle(cx, cy, 6, t.calAccent);
+        drawLine(cx, cy - 11, cx, cy - 8, t.calAccent, 2);
+        drawLine(cx, cy + 8, cx, cy + 11, t.calAccent, 2);
+        drawLine(cx - 11, cy, cx - 8, cy, t.calAccent, 2);
+        drawLine(cx + 8, cy, cx + 11, cy, t.calAccent, 2);
+        drawLine(cx - 8, cy - 8, cx - 6, cy - 6, t.calAccent, 2);
+        drawLine(cx + 6, cy + 6, cx + 8, cy + 8, t.calAccent, 2);
+        drawLine(cx - 8, cy + 8, cx - 6, cy + 6, t.calAccent, 2);
+        drawLine(cx + 6, cy - 6, cx + 8, cy - 8, t.calAccent, 2);
+      } else if (code === 2) {
+        fillCircle(cx + 5, cy - 5, 5, t.calAccent);
+        fillCircle(cx - 4, cy + 2, 5, t.cloud);
+        fillCircle(cx + 2, cy, 6, t.cloud);
+        fillCircle(cx + 7, cy + 3, 4, t.cloud);
+        ctx.fillStyle = t.cloud;
+        ctx.fillRect(cx - 5, cy + 2, 13, 5);
+      } else if (code === 4 || code === 5) {
+        fillCircle(cx - 4, cy - 2, 5, t.cloudDark);
+        fillCircle(cx + 2, cy - 4, 6, t.cloudDark);
+        fillCircle(cx + 7, cy - 1, 4, t.cloudDark);
+        ctx.fillStyle = t.cloudDark;
+        ctx.fillRect(cx - 5, cy - 2, 13, 5);
+        if (code === 5) {
+          drawLine(cx + 2, cy + 3, cx - 2, cy + 8, t.calAccent, 2);
+          drawLine(cx - 2, cy + 8, cx + 3, cy + 8, t.calAccent, 2);
+          drawLine(cx + 3, cy + 8, cx - 1, cy + 13, t.calAccent, 2);
+        } else {
+          drawLine(cx - 4, cy + 6, cx - 6, cy + 11, t.weather, 2);
+          drawLine(cx + 1, cy + 6, cx - 1, cy + 11, t.weather, 2);
+          drawLine(cx + 6, cy + 6, cx + 4, cy + 11, t.weather, 2);
+        }
+      } else if (code === 6) {
+        fillCircle(cx - 4, cy - 2, 5, t.cloud);
+        fillCircle(cx + 2, cy - 4, 6, t.cloud);
+        fillCircle(cx + 7, cy - 1, 4, t.cloud);
+        ctx.fillStyle = t.cloud;
+        ctx.fillRect(cx - 5, cy - 2, 13, 5);
+        fillCircle(cx - 4, cy + 8, 1.5, t.weather);
+        fillCircle(cx + 1, cy + 10, 1.5, t.weather);
+        fillCircle(cx + 6, cy + 8, 1.5, t.weather);
+      } else {
+        fillCircle(cx - 5, cy + 1, 5, t.cloud);
+        fillCircle(cx + 1, cy - 2, 6, t.cloud);
+        fillCircle(cx + 7, cy + 1, 5, t.cloud);
+        ctx.fillStyle = t.cloud;
+        ctx.fillRect(cx - 5, cy + 1, 13, 5);
+      }
+    }
+
+    function drawHeart(t, cx, cy) {
+      fillCircle(cx - 4, cy - 2, 4, t.hr);
+      fillCircle(cx + 4, cy - 2, 4, t.hr);
+      ctx.fillStyle = t.hr;
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy - 1);
+      ctx.lineTo(cx + 8, cy - 1);
+      ctx.lineTo(cx, cy + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function drawStepsIconAndBar(t, steps) {
+      // Staggered shoe/footprint icon
+      fillRoundRect(11, 144, 4, 6, 2, t.steps);
+      fillRoundRect(11, 151, 4, 3, 1, t.steps);
+      fillRoundRect(17, 147, 4, 6, 2, t.steps);
+      fillRoundRect(17, 154, 4, 3, 1, t.steps);
+
+      // Daily goal progress bar (10,000 steps)
+      const barX = 94, barY = 147, barW = 96, barH = 8;
+      fillRoundRect(barX, barY, barW, barH, 3, t.stepsTrk);
+      const fillW = Math.min(barW, Math.round((steps / STEP_GOAL) * barW));
+      if (fillW > 0) {
+        const barColor = steps >= STEP_GOAL ? t.calAccent : t.steps;
+        fillRoundRect(barX, barY, fillW, barH, 3, barColor);
+      }
+    }
+
+    function render() {
+      const t = THEMES[state.theme];
+      const W = 200, H = 228, PAD = 10;
+
+      // Background
+      ctx.fillStyle = t.bg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Bluetooth dot (top-left)
+      fillCircle(PAD + 4, 13, 3, state.bt ? t.weather : t.batLow);
+
+      // Optional Quiet Time crescent moon (center-right)
+      if (state.quietTime) {
+        fillCircle(121, 13, 5, t.calAccent);
+        fillCircle(124, 11, 4, t.bg);
+      }
+
+      // Date (top-left)
+      ctx.fillStyle = t.textMuted;
+      ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText('FRI, DEC 11', PAD + 12, 6);
+
+      // Battery % + icon (top-right)
+      ctx.fillStyle = t.textMuted;
+      ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(state.battery + '%', W - PAD - 28, 7);
+      drawBattery(t, W - PAD - 24, 8, state.battery, state.charging);
+
+      // Horizontal dividers
+      drawLine(PAD, 27,  W - PAD, 27,  t.divider, 1);
+      drawLine(PAD, 84,  W - PAD, 84,  t.divider, 1);
+      drawLine(PAD, 136, W - PAD, 136, t.divider, 1);
+
+      // Vertical divider between Weather & HR
+      drawLine(108, 90, 108, 130, t.divider, 1);
+
+      // Hero Digital Time
+      const timeStr = state.use12h ? '9:42' : '21:42';
+      ctx.fillStyle = t.textMain;
+      ctx.font = '800 44px "Arial Black", "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(timeStr, W / 2 - (state.use12h ? 6 : 0), 32);
+
+      if (state.use12h) {
+        ctx.fillStyle = t.textMuted;
+        ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('PM', W - 12, 60);
+      }
+
+      // Left column: Weather
+      drawWeatherIcon(t, 25, 105, state.weatherIcon);
+      ctx.fillStyle = t.textMain;
+      ctx.font = '700 21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(state.temp + '°', 44, 93);
+
+      ctx.fillStyle = t.weather;
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const hi = state.temp + 6;
+      const lo = state.temp - 8;
+      const subline = state.weatherIcon >= 4
+        ? `${hi}/${lo} 60%`
+        : `${hi}/${lo} ${WEATHER_LABELS[state.weatherIcon]}`;
+      ctx.fillText(subline, PAD, 119);
+
+      // Right column: Heart Rate
+      drawHeart(t, 126, 105);
+      ctx.fillStyle = t.textMain;
+      ctx.font = '700 21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText(String(state.hr), 141, 93);
+
+      ctx.fillStyle = t.hr;
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText('BPM LIVE', 116, 119);
+
+      // Steps Row (icon + count + daily goal bar)
+      drawStepsIconAndBar(t, state.steps);
+      ctx.fillStyle = t.textMain;
+      ctx.font = '700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(state.steps.toLocaleString(), 28, 143);
+
+      // Bottom area: Either Next Calendar Card OR Timeline Quick View overlay
+      if (!state.quickView) {
+        fillRoundRect(PAD, 167, W - PAD * 2, 54, 4, t.cardBg);
+        fillRoundRect(PAD, 167, 4, 54, [4, 0, 0, 4], t.calAccent);
+
+        ctx.fillStyle = t.calAccent;
+        ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(state.calTime, PAD + 11, 174);
+
+        ctx.fillStyle = state.theme === 'daylight' ? '#000000' : '#FFFFFF';
+        ctx.font = '700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        const title = state.calTitle.trim() || 'No upcoming events';
+        ctx.fillText(title.slice(0, 18), PAD + 11, 192);
+      } else {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 162, W, 66);
+        drawLine(0, 162, W, 162, '#000000', 2);
+        ctx.fillStyle = '#000000';
+        ctx.font = '700 11px -apple-system, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('QUICK VIEW · IN 10 MIN', 12, 171);
+        ctx.font = '700 16px -apple-system, sans-serif';
+        ctx.fillText(state.calTitle.slice(0, 18), 12, 189);
+        ctx.fillStyle = '#555555';
+        ctx.font = '600 12px -apple-system, sans-serif';
+        ctx.fillText('Conf Room B', 12, 208);
+      }
+    }
+
+    // Wire up UI controls
+    document.querySelectorAll('#themePills .pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#themePills .pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.theme = btn.dataset.theme;
+        render();
+      });
+    });
+
+    document.getElementById('weatherSelect').addEventListener('change', (e) => {
+      state.weatherIcon = Number(e.target.value);
+      render();
+    });
+
+    document.getElementById('tempRange').addEventListener('input', (e) => {
+      state.temp = Number(e.target.value);
+      document.getElementById('tempVal').textContent = state.temp + '°';
+      render();
+    });
+
+    document.getElementById('hrRange').addEventListener('input', (e) => {
+      state.hr = Number(e.target.value);
+      document.getElementById('hrVal').textContent = state.hr + ' BPM';
+      render();
+    });
+
+    document.getElementById('stepsRange').addEventListener('input', (e) => {
+      state.steps = Number(e.target.value);
+      document.getElementById('stepsVal').textContent = state.steps.toLocaleString();
+      render();
+    });
+
+    document.getElementById('batRange').addEventListener('input', (e) => {
+      state.battery = Number(e.target.value);
+      document.getElementById('batVal').textContent = state.battery + '%';
+      render();
+    });
+
+    document.getElementById('calInput').addEventListener('input', (e) => {
+      state.calTitle = e.target.value;
+      render();
+    });
+
+    function wireToggle(id, prop, cb) {
+      const el = document.getElementById(id);
+      el.addEventListener('click', () => {
+        state[prop] = !state[prop];
+        el.classList.toggle('active', state[prop]);
+        if (cb) cb(state[prop]);
+        render();
+      });
+    }
+
+    wireToggle('btn12h', 'use12h');
+    wireToggle('btnBt', 'bt');
+    wireToggle('btnQuiet', 'quietTime');
+    wireToggle('btnCharging', 'charging');
+    wireToggle('btnQuickView', 'quickView');
+    wireToggle('btnScale', 'zoom', (on) => {
+      const wrap = document.getElementById('screenWrap');
+      const w = on ? 300 : 200;
+      const h = on ? 342 : 228;
+      wrap.style.width = w + 'px';
+      wrap.style.height = h + 'px';
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+    });
+
+    render();
+  </script>
+</body>
+</html>

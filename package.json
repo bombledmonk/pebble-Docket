@@ -1,0 +1,58 @@
+{
+  "name": "pebble-docket",
+  "author": "Ben Hest",
+  "version": "1.0.0",
+  "description": "High-contrast daily briefing watchface for Pebble Time 2 (emery) with time, weather, steps, live heart rate, and next calendar appointment.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bombledmonk/pebble-Docket.git"
+  },
+  "keywords": [
+    "pebble-app",
+    "watchface"
+  ],
+  "private": true,
+  "dependencies": {
+    "@rebble/clay": "^1.1.0"
+  },
+  "pebble": {
+    "displayName": "Docket",
+    "uuid": "7b9f4e2a-8c31-4d6e-a512-9f3c1e8b4027",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "capabilities": [
+      "configurable",
+      "health",
+      "location"
+    ],
+    "usesPermissions": [
+      "Location",
+      "Internet",
+      "Calendar"
+    ],
+    "messageKeys": [
+      "WeatherTemp",
+      "WeatherHigh",
+      "WeatherLow",
+      "WeatherPrecip",
+      "WeatherCondition",
+      "WeatherIcon",
+      "CalendarTime",
+      "CalendarTitle",
+      "ColorTheme",
+      "StepGoal",
+      "BtVibe",
+      "RequestRefresh"
+    ],
+    "resources": {
+      "media": []
+    }
+  }
+}

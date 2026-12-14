@@ -1,0 +1,57 @@
+# Docket
+
+A high-contrast daily briefing watchface for the **Pebble Time 2 (`emery`, 200×228, 64-color e-paper)**.
+
+<p align="center">
+  <img src="assets/docket-emery.png" alt="Docket running on Pebble Time 2 (emery)" width="200" />
+</p>
+
+## Features
+- **Bold 60px LECO Clock:** Large, glanceable digital time (`FONT_KEY_LECO_60_BOLD_NUMBERS_AM_PM`, automatic 12h/24h).
+- **Clean Top Status Bar:** Matched 18px bold date & battery percentage, color-coded battery gauge, Bluetooth status dot, and Quiet Time crescent moon indicator.
+- **High-Contrast Weather (Open-Meteo, No API Key):** Current temperature, daily Hi/Lo (or rain % when ≥ 20%), and custom canvas-drawn weather icons via phone GPS or a manual city in settings.
+- **Daily Steps & Live Heart Rate:** Native Pebble Health step counter (`HealthMetricStepCount`) and 24px live optical BPM (`HealthMetricHeartRateBPM`).
+- **Next Calendar Appointment:** High-contrast inverted header banner + event title synced directly from your phone's calendars (including Outlook when *Sync calendars* is enabled on Android) via the Pebble app's built-in Calendar plugin, with an optional `.ics` iCal URL override and Timeline Quick View awareness.
+- **Quiet Time Awareness:** Automatically suppresses Bluetooth-disconnect vibrations while Pebble Quiet Time is active.
+- **Phone Settings (`@rebble/clay`):** 4 high-contrast 64-color themes (*Midnight Cobalt*, *Paper Daylight*, *Forest Tactile*, *Retro Amber*), °F/°C, manual city, BT-disconnect alert toggle, calendar filter, and optional `.ics` feed URL.
+
+## Project Structure
+- `package.json` — Pebble Manifest V2 config targeting `emery` with `@rebble/clay` and `Location`, `Internet`, `Calendar` permissions
+- `wscript` — Pebble SDK Waf build script
+- `src/c/main.c` — Native C watchface (4 themes, vector icons, Health Steps & HR, Quiet Time, Quick View, persistent cache)
+- `src/pkjs/config.js` — Clay settings page schema
+- `src/pkjs/ics.js` — Lightweight RFC 5545 `.ics` calendar parser (with `RRULE`, `EXDATE`, and countdown formatting)
+- `src/pkjs/index.js` — PebbleKit JS for Clay settings, Open-Meteo weather/geocoding, and native Phone Calendar + `.ics` sync
+- `test/ics.test.js` — Node.js unit tests for the `.ics` parser
+- `preview/mockup.html` — Standalone interactive 200×228 browser mockup
+
+## Building & Installing
+
+Requires the [Pebble SDK (`pebble-tool`)](https://developer.repebble.com/) (Linux, macOS, or Windows via WSL):
+
+```bash
+# Install JS dependencies (@rebble/clay)
+npm install
+
+# Run .ics parser unit tests
+node test/ics.test.js
+
+# Build the .pbw bundle for Pebble Time 2 (emery)
+pebble build
+
+# Run in the local Emery emulator
+pebble install --emulator emery
+
+# Push directly to your Pebble Time 2 (with Dev Connection enabled in the Pebble app)
+pebble login
+pebble install --cloudpebble
+```
+
+## Syncing Outlook / Phone Calendars
+Docket reads directly from your phone's native calendar database through the Pebble app's built-in **Calendar** plugin:
+1. **Outlook on Android:** Open **Outlook → Profile → Settings → your account → Sync calendars (ON)**.
+2. **Pebble app:** Grant **Calendar** permission to the Pebble app and to **Docket** when prompted.
+3. *(Optional)* In **Docket → Settings**, use **Calendar Filter** to limit events to a specific calendar name (e.g., `Work`), or paste a private `.ics` URL to override the phone calendar source.
+
+## License
+[MIT](LICENSE)
