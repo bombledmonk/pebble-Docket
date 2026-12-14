@@ -35,11 +35,38 @@ A high-contrast daily briefing watchface for the **Pebble Time 2 (`emery`, 200×
 - **Phone Settings (`@rebble/clay`):** 4 high-contrast 64-color themes (*Midnight Cobalt*, *Paper Daylight*, *Forest Tactile*, *Retro Amber*), 4 configurable slot pickers, Imperial/Metric units (°F/mi/mph or °C/km/km/h), manual city, BT-disconnect alert toggle, and optional calendar filter.
 
 ## Docket Touch (Companion Watchapp)
-Because PebbleOS reserves `TouchService` for watchapps (`watchface: false`), this repo also includes **[`docket-app/`](docket-app/)** (**Docket Touch**), a standalone watchapp with a separate UUID that mirrors Docket's exact layout and adds native touchscreen & button overlays:
-- **Tap Weather** (or press **Up**) → Vertically scrollable **7-Day Forecast** (Today card with temp, condition, Hi/Lo, feels-like, rain %, and wind speed/direction arrow + next 6 days with icons, Hi/Lo, precipitation %, and wind speed/direction arrow; drag up/down or use Up/Down buttons to scroll)
-- **Tap Steps / HR / Stats** (or press **Select**) → 12-hour Steps bar chart & 6-hour Heart Rate sparkline
-- **Tap Calendar Card** (or press **Down**) → 3-Event Agenda; **tap any of the 3 appointments** to drill into a vertically scrollable **Event Detail** screen (full title, date & time range, location, calendar name, and meeting notes — drag up/down or use Up/Down buttons to scroll; tap `< AGENDA`, swipe right, or press **Back** to return)
-- **Swipe Left/Right** on any overlay to cycle views; **Tap** or press **Back** to return to the clock (10s auto-return). You can leave it open as your live clock or assign it to a **Quick Launch** button hold.
+Because PebbleOS reserves `TouchService` for watchapps (`watchface: false`), this repo also includes **[`docket-app/`](docket-app/)** (**Docket Touch**), a standalone watchapp with a separate UUID that mirrors Docket's exact layout and adds native touchscreen & button screens:
+- **Tap Weather** (or press **Up**) → Vertically scrollable **7-Day Forecast** (Today card with temp, condition, Hi/Lo, feels-like, wind speed/direction arrow, and rain % + next 6 days in `24px–28px` bold; drag up/down or use Up/Down buttons to scroll)
+- **Tap Steps / HR / Stats** (or press **Select**) → Vertically scrollable **Health Dashboard** (Steps & Daily Pace bar vs. typical average, Distance, Live Heart Rate zone & daily Lo/Avg/Hi range bar, plus Last Night's Sleep & Deep Sleep, Active Minutes, and Calories below)
+- **Tap Calendar Card** (or press **Down**) → **3-Event Agenda**; **tap any of the 3 appointments** (or press **Select**) to drill into a vertically scrollable **Event Detail** screen (full title, date & time range, location, calendar name, and meeting notes)
+- **Navigation:** Drag up/down or press **Up/Down** to scroll; **tap the top `<` header**, **swipe right**, or press **Back** to return; **swipe left** to cycle between views. Leave it open as your live clock or assign it to a **Quick Launch** button hold.
+
+<p align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="assets/docket-touch-weather.png" alt="Docket Touch 7-Day Weather with Wind Arrows" width="160" /><br />
+        <sub><b>7-Day Weather</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-touch-health.png" alt="Docket Touch Health Dashboard" width="160" /><br />
+        <sub><b>Health &amp; HR Zone</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-touch-health-more.png" alt="Docket Touch Sleep and Activity" width="160" /><br />
+        <sub><b>Sleep &amp; Activity</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-touch-agenda.png" alt="Docket Touch 3-Event Agenda" width="160" /><br />
+        <sub><b>3-Event Agenda</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-touch-detail.png" alt="Docket Touch Scrollable Event Detail" width="160" /><br />
+        <sub><b>Event Detail</b></sub>
+      </td>
+    </tr>
+  </table>
+</p>
 
 ## Project Structure
 - `package.json` — Pebble Manifest V2 config for **Docket** (`watchface: true`, `emery`)

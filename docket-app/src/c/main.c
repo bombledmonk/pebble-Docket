@@ -20,7 +20,6 @@
 #define THEME_COUNT        4
 #define SLOT_COUNT         4
 #define DAILY_SLOTS        6
-#define GRAPH_BUCKETS      12
 #define OVERLAY_TIMEOUT_MS 10000
 #define TAP_MAX_DRAG_PX    28
 #define SWIPE_MIN_PX       35
@@ -268,6 +267,21 @@ static int16_t s_weather_touch_start_x = 0;
 static int16_t s_weather_touch_start_y = 0;
 static int16_t s_weather_touch_last_y  = 0;
 
+// Scrollable Health Dashboard Window
+static Window *s_health_window;
+static Layer *s_health_header_layer;
+static ScrollLayer *s_health_scroll_layer;
+static Layer *s_health_content_layer;
+static Layer *s_health_scrollbar_layer;
+static int s_health_content_h          = 342;
+static bool s_health_visible           = false;
+static bool s_health_touch_subscribed  = false;
+static bool s_health_touch_down        = false;
+static bool s_health_dragging          = false;
+static int16_t s_health_touch_start_x  = 0;
+static int16_t s_health_touch_start_y  = 0;
+static int16_t s_health_touch_last_y   = 0;
+
 // State text buffers
 static char s_time_buf[8]             = "00:00";
 static char s_date_buf[20]            = "FRI, DEC 11";
@@ -287,17 +301,17 @@ static char s_cal2_title_buf[36]      = "";
 static char s_cal3_time_buf[24]       = "";
 static char s_cal3_title_buf[36]      = "";
 
-// Parsed 3-day forecast
+// Parsed 6-day forecast
 static DailyForecast s_daily[DAILY_SLOTS];
 static int s_daily_count              = 0;
 
-// On-demand Health graph buckets (populated when Health overlay opens)
-static uint16_t s_steps_bars[GRAPH_BUCKETS];
-static uint16_t s_steps_bar_max       = 0;
-static uint8_t s_hr_points[GRAPH_BUCKETS];
-static uint8_t s_hr_min               = 0;
-static uint8_t s_hr_max               = 0;
-static bool s_has_hr_history          = false;
+// Health pace & today's HR aggregates (populated on demand when Health opens)
+static int s_steps_typical_now        = -1;
+static int s_steps_typical_day        = -1;
+static int s_sleep_deep_minutes       = -1;
+static int s_hr_today_min             = -1;
+static int s_hr_today_avg             = -1;
+static int s_hr_today_max             = -1;
 
 // User settings & live metric values
 static int s_theme_index              = 0;
@@ -346,6 +360,8 @@ static void open_event_detail(int index);
 static void refresh_detail_layout(void);
 static void open_weather_window(bool haptic);
 static void refresh_weather_layout(void);
+static void open_health_window(bool haptic);
+static void refresh_health_layout(void);
 
 // ----------------------------------------------------------------------------
 // Helpers
@@ -459,80 +475,130 @@ static void parse_daily_forecast(const char *packed) {
   }
 }
 
-static void load_health_graphs(void) {
-  memset(s_steps_bars, 0, sizeof(s_steps_bars));
-  memset(s_hr_points, 0, sizeof(s_hr_points));
-  s_steps_bar_max = 0;
-  s_hr_min = 255;
-  s_hr_max = 0;
-  s_has_hr_history = false;
+static void load_health_summary(void) {
+  s_steps_typical_now = -1;
+  s_steps_typical_day = -1;
+  s_sleep_deep_minutes = -1;
+  s_hr_today_min = -1;
+  s_hr_today_avg = -1;
+  s_hr_today_max = -1;
 
 #ifdef PBL_HEALTH
-  const uint32_t chunk_mins = 60;
-  HealthMinuteData *buf = malloc(chunk_mins * sizeof(HealthMinuteData));
-  if (!buf) return;
-
   time_t now = time(NULL);
-  time_t hour_end = now;
+  time_t day_start = time_start_of_today();
+  time_t day_end = day_start + SECONDS_PER_DAY;
 
-  for (int h = GRAPH_BUCKETS - 1; h >= 0; h--) {
-    time_t t_end = hour_end - (time_t)((GRAPH_BUCKETS - 1 - h) * 3600);
-    time_t t_start = t_end - 3600;
-    uint32_t count = health_service_get_minute_history(buf, chunk_mins, &t_start, &t_end);
+  // Typical steps by this time of day (weekday/weekend aware, fallback to daily)
+  if (health_service_metric_averaged_accessible(
+          HealthMetricStepCount, day_start, now,
+          HealthServiceTimeScopeDailyWeekdayOrWeekend) &
+      HealthServiceAccessibilityMaskAvailable) {
+    HealthValue v = health_service_sum_averaged(
+        HealthMetricStepCount, day_start, now,
+        HealthServiceTimeScopeDailyWeekdayOrWeekend);
+    if (v > 0) s_steps_typical_now = (int)v;
+  } else if (health_service_metric_averaged_accessible(
+                 HealthMetricStepCount, day_start, now,
+                 HealthServiceTimeScopeDaily) &
+             HealthServiceAccessibilityMaskAvailable) {
+    HealthValue v = health_service_sum_averaged(
+        HealthMetricStepCount, day_start, now,
+        HealthServiceTimeScopeDaily);
+    if (v > 0) s_steps_typical_now = (int)v;
+  }
 
-    uint32_t hour_steps = 0;
-    uint32_t hr_sum[2] = { 0, 0 };
-    uint32_t hr_cnt[2] = { 0, 0 };
+  // Typical full-day step goal
+  if (health_service_metric_averaged_accessible(
+          HealthMetricStepCount, day_start, day_end,
+          HealthServiceTimeScopeDailyWeekdayOrWeekend) &
+      HealthServiceAccessibilityMaskAvailable) {
+    HealthValue v = health_service_sum_averaged(
+        HealthMetricStepCount, day_start, day_end,
+        HealthServiceTimeScopeDailyWeekdayOrWeekend);
+    if (v > 0) s_steps_typical_day = (int)v;
+  } else if (health_service_metric_averaged_accessible(
+                 HealthMetricStepCount, day_start, day_end,
+                 HealthServiceTimeScopeDaily) &
+             HealthServiceAccessibilityMaskAvailable) {
+    HealthValue v = health_service_sum_averaged(
+        HealthMetricStepCount, day_start, day_end,
+        HealthServiceTimeScopeDaily);
+    if (v > 0) s_steps_typical_day = (int)v;
+  }
 
-    for (uint32_t i = 0; i < count; i++) {
-      if (buf[i].is_invalid) continue;
-      hour_steps += buf[i].steps;
+  // Deep / restful sleep
+  if (health_service_metric_accessible(HealthMetricSleepRestfulSeconds, day_start, now) &
+      HealthServiceAccessibilityMaskAvailable) {
+    s_sleep_deep_minutes = (int)(health_service_sum_today(HealthMetricSleepRestfulSeconds) / 60);
+  }
 
-      if (h >= 6 && buf[i].heart_rate_bpm > 0) {
-        int half = (i < (count / 2)) ? 0 : 1;
-        hr_sum[half] += buf[i].heart_rate_bpm;
-        hr_cnt[half]++;
-      }
-    }
+  // Today's Heart Rate Min / Avg / Max via native aggregates
+  if (health_service_metric_aggregate_averaged_accessible(
+          HealthMetricHeartRateBPM, day_start, now,
+          HealthAggregationMin, HealthServiceTimeScopeOnce) &
+      HealthServiceAccessibilityMaskAvailable) {
+    HealthValue v = health_service_aggregate_averaged(
+        HealthMetricHeartRateBPM, day_start, now,
+        HealthAggregationMin, HealthServiceTimeScopeOnce);
+    if (v > 0) s_hr_today_min = (int)v;
+  }
+  if (health_service_metric_aggregate_averaged_accessible(
+          HealthMetricHeartRateBPM, day_start, now,
+          HealthAggregationAvg, HealthServiceTimeScopeOnce) &
+      HealthServiceAccessibilityMaskAvailable) {
+    HealthValue v = health_service_aggregate_averaged(
+        HealthMetricHeartRateBPM, day_start, now,
+        HealthAggregationAvg, HealthServiceTimeScopeOnce);
+    if (v > 0) s_hr_today_avg = (int)v;
+  }
+  if (health_service_metric_aggregate_averaged_accessible(
+          HealthMetricHeartRateBPM, day_start, now,
+          HealthAggregationMax, HealthServiceTimeScopeOnce) &
+      HealthServiceAccessibilityMaskAvailable) {
+    HealthValue v = health_service_aggregate_averaged(
+        HealthMetricHeartRateBPM, day_start, now,
+        HealthAggregationMax, HealthServiceTimeScopeOnce);
+    if (v > 0) s_hr_today_max = (int)v;
+  }
 
-    if (hour_steps == 0) {
-      time_t sum_end = hour_end - (time_t)((GRAPH_BUCKETS - 1 - h) * 3600);
-      time_t sum_start = sum_end - 3600;
-      if (health_service_metric_accessible(HealthMetricStepCount, sum_start, sum_end) &
-          HealthServiceAccessibilityMaskAvailable) {
-        HealthValue s = health_service_sum(HealthMetricStepCount, sum_start, sum_end);
-        if (s > 0) hour_steps = (uint32_t)s;
-      }
-    }
-
-    if (hour_steps > 65535) hour_steps = 65535;
-    s_steps_bars[h] = (uint16_t)hour_steps;
-    if (s_steps_bars[h] > s_steps_bar_max) {
-      s_steps_bar_max = s_steps_bars[h];
-    }
-
-    if (h >= 6) {
-      int base_idx = (h - 6) * 2;
-      for (int half = 0; half < 2; half++) {
-        if (hr_cnt[half] > 0) {
-          uint8_t avg = (uint8_t)(hr_sum[half] / hr_cnt[half]);
-          s_hr_points[base_idx + half] = avg;
-          if (avg < s_hr_min) s_hr_min = avg;
-          if (avg > s_hr_max) s_hr_max = avg;
-          s_has_hr_history = true;
+  // Fallback: scan today's minute history if aggregates didn't populate Min/Max
+  if (s_hr_today_min <= 0 || s_hr_today_max <= 0) {
+    const uint32_t chunk_mins = 60;
+    HealthMinuteData *buf = malloc(chunk_mins * sizeof(HealthMinuteData));
+    if (buf) {
+      int min_v = 999;
+      int max_v = 0;
+      uint32_t sum_v = 0;
+      uint32_t cnt_v = 0;
+      time_t cursor = day_start;
+      while (cursor < now) {
+        time_t t_start = cursor;
+        time_t t_end = cursor + 3600;
+        if (t_end > now) t_end = now;
+        uint32_t count = health_service_get_minute_history(buf, chunk_mins, &t_start, &t_end);
+        for (uint32_t i = 0; i < count; i++) {
+          if (buf[i].is_invalid || buf[i].heart_rate_bpm == 0) continue;
+          int bpm = (int)buf[i].heart_rate_bpm;
+          if (bpm < min_v) min_v = bpm;
+          if (bpm > max_v) max_v = bpm;
+          sum_v += (uint32_t)bpm;
+          cnt_v++;
         }
+        cursor += 3600;
+      }
+      free(buf);
+      if (cnt_v > 0) {
+        if (s_hr_today_min <= 0) s_hr_today_min = min_v;
+        if (s_hr_today_max <= 0) s_hr_today_max = max_v;
+        if (s_hr_today_avg <= 0) s_hr_today_avg = (int)(sum_v / cnt_v);
       }
     }
   }
 
-  free(buf);
-
-  if (s_hr_bpm > 0 && s_hr_points[GRAPH_BUCKETS - 1] == 0) {
-    uint8_t cur = (uint8_t)(s_hr_bpm > 250 ? 250 : s_hr_bpm);
-    s_hr_points[GRAPH_BUCKETS - 1] = cur;
-    if (cur < s_hr_min) s_hr_min = cur;
-    if (cur > s_hr_max) s_hr_max = cur;
-    s_has_hr_history = true;
+  // Ensure live BPM is bounded inside Min/Max when present
+  if (s_hr_bpm > 0) {
+    if (s_hr_today_min > 0 && s_hr_bpm < s_hr_today_min) s_hr_today_min = s_hr_bpm;
+    if (s_hr_today_max > 0 && s_hr_bpm > s_hr_today_max) s_hr_today_max = s_hr_bpm;
   }
 #endif
 }
@@ -638,6 +704,9 @@ static void refresh_all_slots(void) {
   }
   if (s_weather_window) {
     refresh_weather_layout();
+  }
+  if (s_health_window) {
+    refresh_health_layout();
   }
 }
 
@@ -1376,127 +1445,463 @@ static void open_weather_window(bool haptic) {
   window_stack_push(s_weather_window, true);
 }
 
-static void draw_health_overlay(GContext *ctx) {
-  draw_overlay_header(ctx, "HEALTH");
+// ----------------------------------------------------------------------------
+// Scrollable Health Dashboard Window (Steps Pace + HR Zone + Sleep & Activity)
+// ----------------------------------------------------------------------------
+static const char *hr_zone_label(int bpm) {
+  if (bpm <= 0)  return "--";
+  if (bpm < 60)  return "Rest";
+  if (bpm < 95)  return "Normal";
+  if (bpm < 125) return "Active";
+  return "Cardio";
+}
 
+static void health_header_update_proc(Layer *layer, GContext *ctx) {
+  graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+  graphics_fill_rect(ctx, GRect(0, 0, SCREEN_W, DETAIL_HEADER_H), 0, GCornerNone);
+
+  GFont f18 = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  graphics_context_set_text_color(ctx, s_theme.cal_header_text);
+  graphics_draw_text(ctx, "< HEALTH", f18, GRect(6, 0, 118, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, s_time_buf, f18, GRect(126, 0, 68, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+}
+
+static void health_content_update_proc(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, s_theme.bg);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+
+  GFont f28 = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
   GFont f24 = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   GFont f18 = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-  GFont f14 = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
 
-  draw_slot_icon(ctx, SLOT_STEPS, 15, 41);
+  const int right_pad = 6;
+  const int card_w = SCREEN_W - PAD_X - right_pad;
 
-  char num_buf[20];
-  format_slot_value(SLOT_STEPS, num_buf, sizeof(num_buf));
-  graphics_context_set_text_color(ctx, s_theme.text_main);
-  graphics_draw_text(ctx, num_buf, f24, GRect(28, 24, 92, 28),
+  // ---- Card 1: STEPS & DAILY PACE (y = 4..96, 92px tall) ----
+  graphics_context_set_fill_color(ctx, s_theme.card_bg);
+  graphics_fill_rect(ctx, GRect(PAD_X, 4, card_w, 92), 4, GCornersAll);
+  graphics_context_set_fill_color(ctx, s_theme.steps);
+  graphics_fill_rect(ctx, GRect(PAD_X, 4, 4, 92), 2, GCornersLeft);
+
+  draw_slot_icon(ctx, SLOT_STEPS, 20, 22);
+
+  char steps_buf[20];
+  format_slot_value(SLOT_STEPS, steps_buf, sizeof(steps_buf));
+  graphics_context_set_text_color(ctx, s_theme.card_title);
+  graphics_draw_text(ctx, steps_buf, f28, GRect(32, 0, 90, 32),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   char dist_buf[16];
   format_slot_value(SLOT_DISTANCE, dist_buf, sizeof(dist_buf));
   graphics_context_set_text_color(ctx, s_theme.steps);
-  graphics_draw_text(ctx, dist_buf, f18, GRect(120, 29, 74, 22),
+  graphics_draw_text(ctx, dist_buf, f24, GRect(118, 4, 72, 28),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  const int chart_x = 10;
-  const int chart_w = 180;
-  const int bar_bottom = 106;
-  const int bar_max_h = 48;
+  // Pace Progress Bar (y = 40..50, x = 14..186)
+  const int bar_x = 14;
+  const int bar_w = 172;
+  const int bar_y = 40;
+  const int bar_h = 10;
+  int goal = (s_steps_typical_day > 0) ? s_steps_typical_day : 10000;
+  int steps_cur = (s_steps_count > 0) ? s_steps_count : 0;
 
-  graphics_context_set_stroke_color(ctx, s_theme.divider);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(chart_x, bar_bottom), GPoint(chart_x + chart_w, bar_bottom));
+  graphics_context_set_fill_color(ctx, s_theme.bg);
+  graphics_fill_rect(ctx, GRect(bar_x, bar_y, bar_w, bar_h), 3, GCornersAll);
 
-  if (s_steps_bar_max > 0) {
-    int slot_w = chart_w / GRAPH_BUCKETS;
-    for (int i = 0; i < GRAPH_BUCKETS; i++) {
-      int h = (int)(((uint32_t)s_steps_bars[i] * bar_max_h) / s_steps_bar_max);
-      if (s_steps_bars[i] > 0 && h < 3) h = 3;
-      if (h > 0) {
-        graphics_context_set_fill_color(ctx, s_theme.steps);
-        graphics_fill_rect(ctx, GRect(chart_x + i * slot_w + 2, bar_bottom - h, slot_w - 4, h),
-                           1, GCornersTop);
-      }
-    }
-  } else {
-    graphics_context_set_text_color(ctx, s_theme.text_muted);
-    graphics_draw_text(ctx, "No step history yet", f14, GRect(10, 74, 180, 18),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  int fill_w = (int)(((int32_t)steps_cur * bar_w) / goal);
+  if (fill_w > bar_w) fill_w = bar_w;
+  if (steps_cur > 0 && fill_w < 4) fill_w = 4;
+  if (fill_w > 0) {
+    graphics_context_set_fill_color(ctx, s_theme.steps);
+    graphics_fill_rect(ctx, GRect(bar_x, bar_y, fill_w, bar_h), 3, GCornersAll);
   }
 
-  graphics_context_set_text_color(ctx, s_theme.text_muted);
-  graphics_draw_text(ctx, "-12h", f14, GRect(10, 106, 40, 16),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, "-6h", f14, GRect(80, 106, 40, 16),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, "NOW", f14, GRect(150, 106, 40, 16),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  // Typical-by-now vertical pace marker tick
+  if (s_steps_typical_now > 0) {
+    int pace_x = bar_x + (int)(((int32_t)s_steps_typical_now * bar_w) / goal);
+    if (pace_x > bar_x + bar_w - 3) pace_x = bar_x + bar_w - 3;
+    if (pace_x < bar_x) pace_x = bar_x;
+    graphics_context_set_fill_color(ctx, s_theme.sun);
+    graphics_fill_rect(ctx, GRect(pace_x, bar_y - 3, 3, bar_h + 6), 1, GCornersAll);
+  }
 
-  graphics_context_set_stroke_color(ctx, s_theme.divider);
-  graphics_draw_line(ctx, GPoint(PAD_X, 125), GPoint(SCREEN_W - PAD_X, 125));
+  // Pace readout & goal percentage
+  int pct = (goal > 0) ? (int)(((int32_t)steps_cur * 100) / goal) : 0;
+  char pct_buf[12];
+  snprintf(pct_buf, sizeof(pct_buf), "%d%%", pct);
 
-  draw_slot_icon(ctx, SLOT_HR, 15, 143);
-
-  format_slot_value(SLOT_HR, num_buf, sizeof(num_buf));
-  graphics_context_set_text_color(ctx, s_theme.text_main);
-  graphics_draw_text(ctx, num_buf, f24, GRect(28, 126, 62, 28),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-
-  if (s_has_hr_history) {
-    char rng_buf[20];
-    snprintf(rng_buf, sizeof(rng_buf), "%d-%d", (int)s_hr_min, (int)s_hr_max);
-    graphics_context_set_text_color(ctx, s_theme.hr);
-    graphics_draw_text(ctx, rng_buf, f18, GRect(94, 131, 100, 22),
+  if (s_steps_typical_now > 0 && s_steps_count >= 0) {
+    int delta = s_steps_count - s_steps_typical_now;
+    char delta_buf[24];
+    char num_tmp[16];
+    if (delta >= 0) {
+      format_comma_int(delta, num_tmp, sizeof(num_tmp));
+      snprintf(delta_buf, sizeof(delta_buf), "+%s avg", num_tmp);
+      graphics_context_set_text_color(ctx, s_theme.steps);
+    } else {
+      format_comma_int(-delta, num_tmp, sizeof(num_tmp));
+      snprintf(delta_buf, sizeof(delta_buf), "-%s avg", num_tmp);
+      graphics_context_set_text_color(ctx, s_theme.sun);
+    }
+    graphics_draw_text(ctx, delta_buf, f24, GRect(14, 56, 126, 28),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, s_theme.text_muted);
+    graphics_draw_text(ctx, pct_buf, f18, GRect(138, 62, 52, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  } else {
+    char goal_buf[24];
+    char num_tmp[16];
+    format_comma_int(goal, num_tmp, sizeof(num_tmp));
+    snprintf(goal_buf, sizeof(goal_buf), "Goal %s", num_tmp);
+    graphics_context_set_text_color(ctx, s_theme.text_muted);
+    graphics_draw_text(ctx, goal_buf, f18, GRect(14, 62, 122, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, s_theme.steps);
+    graphics_draw_text(ctx, pct_buf, f24, GRect(132, 56, 58, 28),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   }
 
-  const int hr_top = 160;
-  const int hr_bottom = 207;
-  const int hr_h = hr_bottom - hr_top;
+  // ---- Card 2: HEART RATE & ZONE (y = 102..194, 92px tall) ----
+  graphics_context_set_fill_color(ctx, s_theme.card_bg);
+  graphics_fill_rect(ctx, GRect(PAD_X, 102, card_w, 92), 4, GCornersAll);
+  graphics_context_set_fill_color(ctx, s_theme.hr);
+  graphics_fill_rect(ctx, GRect(PAD_X, 102, 4, 92), 2, GCornersLeft);
 
-  graphics_context_set_stroke_color(ctx, s_theme.divider);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(chart_x, hr_bottom), GPoint(chart_x + chart_w, hr_bottom));
+  draw_slot_icon(ctx, SLOT_HR, 20, 120);
 
-  if (s_has_hr_history) {
-    int y_min = s_hr_min > 5 ? (int)s_hr_min - 5 : 0;
-    int y_max = (int)s_hr_max + 5;
-    int y_span = y_max - y_min;
-    if (y_span < 10) y_span = 10;
+  char hr_buf[16];
+  format_slot_value(SLOT_HR, hr_buf, sizeof(hr_buf));
+  graphics_context_set_text_color(ctx, s_theme.card_title);
+  graphics_draw_text(ctx, hr_buf, f28, GRect(32, 98, 66, 32),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-    int prev_x = -1;
-    int prev_y = -1;
-    int step_x = chart_w / (GRAPH_BUCKETS - 1);
+  graphics_context_set_text_color(ctx, s_theme.hr);
+  graphics_draw_text(ctx, hr_zone_label(s_hr_bpm), f24, GRect(96, 102, 94, 28),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-    for (int i = 0; i < GRAPH_BUCKETS; i++) {
-      if (s_hr_points[i] == 0) continue;
-      int px = chart_x + i * step_x;
-      int py = hr_bottom - (((int)s_hr_points[i] - y_min) * hr_h) / y_span;
-      if (py < hr_top) py = hr_top;
-      if (py > hr_bottom - 2) py = hr_bottom - 2;
+  // HR Range Bar (45..165 BPM scale, y = 139..149)
+  const int hr_bar_y = 139;
+  const int hr_scale_min = 45;
+  const int hr_scale_max = 165;
+  const int hr_scale_span = hr_scale_max - hr_scale_min;
 
-      if (prev_x >= 0) {
-        graphics_context_set_stroke_color(ctx, s_theme.hr);
-        graphics_context_set_stroke_width(ctx, 2);
-        graphics_draw_line(ctx, GPoint(prev_x, prev_y), GPoint(px, py));
-      }
-      graphics_context_set_fill_color(ctx, s_theme.text_main);
-      graphics_fill_circle(ctx, GPoint(px, py), 2);
-      prev_x = px;
-      prev_y = py;
+  graphics_context_set_fill_color(ctx, s_theme.bg);
+  graphics_fill_rect(ctx, GRect(bar_x, hr_bar_y, bar_w, bar_h), 3, GCornersAll);
+
+  // Zone ticks at 60, 95, 125 BPM
+  static const int zone_ticks[3] = { 60, 95, 125 };
+  graphics_context_set_fill_color(ctx, s_theme.divider);
+  for (int t = 0; t < 3; t++) {
+    int tx = bar_x + ((zone_ticks[t] - hr_scale_min) * bar_w) / hr_scale_span;
+    graphics_fill_rect(ctx, GRect(tx, hr_bar_y, 1, bar_h), 0, GCornerNone);
+  }
+
+  // Today's Min..Max band
+  if (s_hr_today_min > 0 && s_hr_today_max >= s_hr_today_min) {
+    int lo = s_hr_today_min < hr_scale_min ? hr_scale_min : (s_hr_today_min > hr_scale_max ? hr_scale_max : s_hr_today_min);
+    int hi = s_hr_today_max < hr_scale_min ? hr_scale_min : (s_hr_today_max > hr_scale_max ? hr_scale_max : s_hr_today_max);
+    int x1 = bar_x + ((lo - hr_scale_min) * bar_w) / hr_scale_span;
+    int x2 = bar_x + ((hi - hr_scale_min) * bar_w) / hr_scale_span;
+    int span_w = x2 - x1;
+    if (span_w < 6) span_w = 6;
+    if (x1 + span_w > bar_x + bar_w) x1 = bar_x + bar_w - span_w;
+    graphics_context_set_fill_color(ctx, s_theme.hr);
+    graphics_fill_rect(ctx, GRect(x1, hr_bar_y, span_w, bar_h), 3, GCornersAll);
+  }
+
+  // Live BPM marker pill
+  if (s_hr_bpm > 0) {
+    int cur = s_hr_bpm < hr_scale_min ? hr_scale_min : (s_hr_bpm > hr_scale_max ? hr_scale_max : s_hr_bpm);
+    int px = bar_x + ((cur - hr_scale_min) * bar_w) / hr_scale_span - 3;
+    if (px < bar_x) px = bar_x;
+    if (px > bar_x + bar_w - 6) px = bar_x + bar_w - 6;
+    graphics_context_set_fill_color(ctx, s_theme.card_title);
+    graphics_fill_rect(ctx, GRect(px, hr_bar_y - 2, 6, bar_h + 4), 2, GCornersAll);
+  }
+
+  // HR Bottom Row: Lo / Avg / Hi (or clean fallback)
+  if (s_hr_today_min > 0 && s_hr_today_max > 0) {
+    char b_lo[16], b_avg[16], b_hi[16];
+    snprintf(b_lo, sizeof(b_lo), "Lo %d", s_hr_today_min);
+    snprintf(b_hi, sizeof(b_hi), "Hi %d", s_hr_today_max);
+    graphics_context_set_text_color(ctx, s_theme.weather);
+    graphics_draw_text(ctx, b_lo, f18, GRect(14, 158, 58, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    if (s_hr_today_avg > 0) {
+      snprintf(b_avg, sizeof(b_avg), "Avg %d", s_hr_today_avg);
+      graphics_context_set_text_color(ctx, s_theme.card_title);
+      graphics_draw_text(ctx, b_avg, f18, GRect(68, 158, 64, 22),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     }
+    graphics_context_set_text_color(ctx, s_theme.hr);
+    graphics_draw_text(ctx, b_hi, f18, GRect(132, 158, 58, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  } else if (s_hr_bpm > 0) {
+    graphics_context_set_text_color(ctx, s_theme.text_muted);
+    graphics_draw_text(ctx, "Live BPM", f18, GRect(14, 158, 96, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_draw_text(ctx, "45-165", f18, GRect(110, 158, 80, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   } else {
     graphics_context_set_text_color(ctx, s_theme.text_muted);
-    graphics_draw_text(ctx, "No HR history yet", f14, GRect(10, 175, 180, 18),
+    graphics_draw_text(ctx, "Wear watch for HR", f18, GRect(14, 158, 174, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 
-  graphics_context_set_text_color(ctx, s_theme.text_muted);
-  graphics_draw_text(ctx, "-6h", f14, GRect(10, 208, 40, 16),
+  // ---- Below the Fold: SLEEP, ACTIVE, CALORIES (y = 200..338) ----
+  // Sleep (y = 200..250)
+  draw_slot_icon(ctx, SLOT_SLEEP, 16, 217);
+  graphics_context_set_text_color(ctx, s_theme.weather);
+  graphics_draw_text(ctx, "SLEEP", f18, GRect(30, 206, 66, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, "-3h", f14, GRect(80, 208, 40, 16),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, "NOW", f14, GRect(150, 208, 40, 16),
+
+  char sleep_buf[16];
+  format_slot_value(SLOT_SLEEP, sleep_buf, sizeof(sleep_buf));
+  graphics_context_set_text_color(ctx, s_theme.text_main);
+  graphics_draw_text(ctx, sleep_buf, f24, GRect(96, 201, 96, 28),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+
+  char deep_buf[28];
+  if (s_sleep_deep_minutes > 0) {
+    snprintf(deep_buf, sizeof(deep_buf), "Deep %dh %02dm",
+             s_sleep_deep_minutes / 60, s_sleep_deep_minutes % 60);
+  } else {
+    snprintf(deep_buf, sizeof(deep_buf), "Last night");
+  }
+  graphics_context_set_text_color(ctx, s_theme.text_muted);
+  graphics_draw_text(ctx, deep_buf, f18, GRect(30, 228, 162, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+  // Active Minutes (y = 254..294)
+  graphics_context_set_stroke_color(ctx, s_theme.divider);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(PAD_X, 254), GPoint(SCREEN_W - right_pad, 254));
+
+  draw_slot_icon(ctx, SLOT_ACTIVE, 16, 274);
+  graphics_context_set_text_color(ctx, s_theme.sun);
+  graphics_draw_text(ctx, "ACTIVE", f18, GRect(30, 263, 74, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+  char active_buf[16];
+  if (s_active_minutes >= 0) {
+    snprintf(active_buf, sizeof(active_buf), "%d min", s_active_minutes);
+  } else {
+    snprintf(active_buf, sizeof(active_buf), "--");
+  }
+  graphics_context_set_text_color(ctx, s_theme.text_main);
+  graphics_draw_text(ctx, active_buf, f24, GRect(102, 258, 90, 28),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+
+  // Calories (y = 296..336)
+  graphics_context_set_stroke_color(ctx, s_theme.divider);
+  graphics_draw_line(ctx, GPoint(PAD_X, 296), GPoint(SCREEN_W - right_pad, 296));
+
+  draw_slot_icon(ctx, SLOT_CALORIES, 16, 316);
+  graphics_context_set_text_color(ctx, s_theme.hr);
+  graphics_draw_text(ctx, "KCAL", f18, GRect(30, 305, 66, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+
+  char kcal_buf[16];
+  format_slot_value(SLOT_CALORIES, kcal_buf, sizeof(kcal_buf));
+  graphics_context_set_text_color(ctx, s_theme.text_main);
+  graphics_draw_text(ctx, kcal_buf, f24, GRect(94, 300, 98, 28),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+}
+
+static void health_scrollbar_update_proc(Layer *layer, GContext *ctx) {
+  if (!s_health_scroll_layer || s_health_content_h <= DETAIL_VIEW_H) return;
+
+  GRect bounds = layer_get_bounds(layer);
+  int track_h = bounds.size.h;
+  int max_scroll = s_health_content_h - DETAIL_VIEW_H;
+  GPoint offset = scroll_layer_get_content_offset(s_health_scroll_layer);
+  int scrolled = -offset.y;
+  if (scrolled < 0) scrolled = 0;
+  if (scrolled > max_scroll) scrolled = max_scroll;
+
+  int thumb_h = (DETAIL_VIEW_H * track_h) / s_health_content_h;
+  if (thumb_h < 22) thumb_h = 22;
+  if (thumb_h > track_h) thumb_h = track_h;
+
+  int thumb_y = (max_scroll > 0) ? ((scrolled * (track_h - thumb_h)) / max_scroll) : 0;
+
+  graphics_context_set_fill_color(ctx, s_theme.divider);
+  graphics_fill_rect(ctx, GRect(1, 0, 1, track_h), 0, GCornerNone);
+
+  graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+  graphics_fill_rect(ctx, GRect(0, thumb_y, 3, thumb_h), 1, GCornersAll);
+}
+
+static void health_scroll_offset_changed(ScrollLayer *scroll_layer, void *context) {
+  if (s_health_scrollbar_layer) {
+    layer_mark_dirty(s_health_scrollbar_layer);
+  }
+}
+
+static void refresh_health_layout(void) {
+  if (!s_health_scroll_layer || !s_health_content_layer) return;
+
+  layer_set_frame(s_health_content_layer, GRect(0, 0, SCREEN_W, s_health_content_h));
+  scroll_layer_set_content_size(s_health_scroll_layer, GSize(SCREEN_W, s_health_content_h));
+  layer_mark_dirty(s_health_content_layer);
+  if (s_health_header_layer) layer_mark_dirty(s_health_header_layer);
+  if (s_health_scrollbar_layer) layer_mark_dirty(s_health_scrollbar_layer);
+}
+
+static void health_touch_handler(const TouchEvent *event, void *context) {
+  if (!event || !s_touch_enabled) return;
+
+  if (event->type == TouchEvent_Touchdown) {
+    s_health_touch_down = true;
+    s_health_dragging = false;
+    s_health_touch_start_x = event->x;
+    s_health_touch_start_y = event->y;
+    s_health_touch_last_y = event->y;
+    return;
+  }
+
+  if (event->type == TouchEvent_PositionUpdate) {
+    if (!s_health_touch_down) return;
+    int step_dy = (int)event->y - (int)s_health_touch_last_y;
+    s_health_touch_last_y = event->y;
+
+    int total_dy = (int)event->y - (int)s_health_touch_start_y;
+    if (total_dy < 0) total_dy = -total_dy;
+    if (total_dy > 6) {
+      s_health_dragging = true;
+    }
+
+    if (s_health_dragging && s_health_scroll_layer && s_health_content_h > DETAIL_VIEW_H) {
+      GPoint off = scroll_layer_get_content_offset(s_health_scroll_layer);
+      int min_y = -(s_health_content_h - DETAIL_VIEW_H);
+      int new_y = off.y + step_dy;
+      if (new_y > 0) new_y = 0;
+      if (new_y < min_y) new_y = min_y;
+      scroll_layer_set_content_offset(s_health_scroll_layer, GPoint(0, new_y), false);
+      if (s_health_scrollbar_layer) {
+        layer_mark_dirty(s_health_scrollbar_layer);
+      }
+    }
+    return;
+  }
+
+  if (event->type != TouchEvent_Liftoff || !s_health_touch_down) {
+    return;
+  }
+  s_health_touch_down = false;
+
+  if (s_health_dragging) {
+    s_health_dragging = false;
+    return;
+  }
+
+  int dx = (int)event->x - (int)s_health_touch_start_x;
+  int dy = (int)event->y - (int)s_health_touch_start_y;
+  int abs_dy = dy < 0 ? -dy : dy;
+
+  // Tap "< HEALTH" header or swipe right -> return to clock
+  if (event->y <= 28 || (dx >= SWIPE_MIN_PX && dx > abs_dy)) {
+    trigger_micro_tick(10);
+    window_stack_pop(true);
+    return;
+  }
+
+  // Swipe left -> switch straight to Agenda overlay
+  if (dx <= -SWIPE_MIN_PX && (-dx) > abs_dy) {
+    window_stack_pop(false);
+    open_overlay(OVERLAY_AGENDA, true);
+  }
+}
+
+static void sync_health_touch_subscription(void) {
+  bool want = s_health_visible && s_touch_enabled;
+  if (want && !s_health_touch_subscribed) {
+    s_health_touch_down = false;
+    s_health_dragging = false;
+    touch_service_subscribe(health_touch_handler, NULL);
+    s_health_touch_subscribed = true;
+  } else if (!want && s_health_touch_subscribed) {
+    touch_service_unsubscribe();
+    s_health_touch_subscribed = false;
+    s_health_touch_down = false;
+    s_health_dragging = false;
+  }
+}
+
+static void health_window_load(Window *window) {
+  Layer *root = window_get_root_layer(window);
+  window_set_background_color(window, s_theme.bg);
+
+  s_health_header_layer = layer_create(GRect(0, 0, SCREEN_W, DETAIL_HEADER_H));
+  layer_set_update_proc(s_health_header_layer, health_header_update_proc);
+  layer_add_child(root, s_health_header_layer);
+
+  s_health_scroll_layer = scroll_layer_create(GRect(0, DETAIL_HEADER_H, SCREEN_W, DETAIL_VIEW_H));
+  scroll_layer_set_shadow_hidden(s_health_scroll_layer, true);
+  scroll_layer_set_callbacks(s_health_scroll_layer, (ScrollLayerCallbacks) {
+    .content_offset_changed_handler = health_scroll_offset_changed
+  });
+  scroll_layer_set_click_config_onto_window(s_health_scroll_layer, window);
+
+  s_health_content_layer = layer_create(GRect(0, 0, SCREEN_W, s_health_content_h));
+  layer_set_update_proc(s_health_content_layer, health_content_update_proc);
+  scroll_layer_add_child(s_health_scroll_layer, s_health_content_layer);
+  layer_add_child(root, scroll_layer_get_layer(s_health_scroll_layer));
+
+  s_health_scrollbar_layer = layer_create(GRect(SCREEN_W - 4, DETAIL_HEADER_H + 2, 3, DETAIL_VIEW_H - 4));
+  layer_set_update_proc(s_health_scrollbar_layer, health_scrollbar_update_proc);
+  layer_add_child(root, s_health_scrollbar_layer);
+
+  refresh_health_layout();
+  scroll_layer_set_content_offset(s_health_scroll_layer, GPointZero, false);
+}
+
+static void health_window_appear(Window *window) {
+  s_health_visible = true;
+  sync_health_touch_subscription();
+}
+
+static void health_window_disappear(Window *window) {
+  s_health_visible = false;
+  sync_health_touch_subscription();
+}
+
+static void health_window_unload(Window *window) {
+  s_health_visible = false;
+  sync_health_touch_subscription();
+  layer_destroy(s_health_scrollbar_layer);
+  layer_destroy(s_health_content_layer);
+  scroll_layer_destroy(s_health_scroll_layer);
+  layer_destroy(s_health_header_layer);
+  s_health_scrollbar_layer = NULL;
+  s_health_content_layer = NULL;
+  s_health_scroll_layer = NULL;
+  s_health_header_layer = NULL;
+  window_destroy(s_health_window);
+  s_health_window = NULL;
+}
+
+static void open_health_window(bool haptic) {
+  if (s_health_window) return;
+
+  close_overlay(false);
+  load_health_summary();
+  if (haptic) {
+    trigger_micro_tick(15);
+  }
+
+  s_health_window = window_create();
+  window_set_background_color(s_health_window, s_theme.bg);
+  window_set_window_handlers(s_health_window, (WindowHandlers) {
+    .load      = health_window_load,
+    .appear    = health_window_appear,
+    .disappear = health_window_disappear,
+    .unload    = health_window_unload
+  });
+  window_stack_push(s_health_window, true);
 }
 
 static void draw_agenda_overlay(GContext *ctx) {
@@ -1578,9 +1983,6 @@ static void overlay_update_proc(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
   switch (s_active_overlay) {
-    case OVERLAY_HEALTH:
-      draw_health_overlay(ctx);
-      break;
     case OVERLAY_AGENDA:
       draw_agenda_overlay(ctx);
       break;
@@ -1623,7 +2025,8 @@ static void open_overlay(OverlayType type, bool haptic) {
     return;
   }
   if (type == OVERLAY_HEALTH) {
-    load_health_graphs();
+    open_health_window(haptic);
+    return;
   }
 
   s_active_overlay = type;
@@ -2144,6 +2547,15 @@ static void up_click_handler(ClickRecognizerRef recognizer, void *context) {
 }
 
 static void select_click_handler(ClickRecognizerRef recognizer, void *context) {
+  if (s_active_overlay == OVERLAY_AGENDA) {
+    bool has_ev1 = (strcmp(s_cal_time_buf, "CLEAR") != 0 &&
+                    strcmp(s_cal_time_buf, "CALENDAR") != 0 &&
+                    strcmp(s_cal_time_buf, "CALENDAR PERM") != 0);
+    if (has_ev1) {
+      open_event_detail(0);
+    }
+    return;
+  }
   if (s_active_overlay == OVERLAY_HEALTH) {
     close_overlay(true);
   } else {
@@ -2210,6 +2622,9 @@ static void update_time(struct tm *tick_time) {
   }
   if (s_weather_header_layer) {
     layer_mark_dirty(s_weather_header_layer);
+  }
+  if (s_health_header_layer) {
+    layer_mark_dirty(s_health_header_layer);
   }
 }
 
@@ -2305,6 +2720,10 @@ static void health_handler(HealthEventType event, void *context) {
       event == HealthEventSleepUpdate ||
       event == HealthEventSignificantUpdate) {
     update_health_metrics();
+    if (s_health_window) {
+      load_health_summary();
+      refresh_health_layout();
+    }
   }
 }
 #endif
