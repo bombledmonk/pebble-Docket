@@ -32,6 +32,10 @@ function selectUpcomingEvents(instances, nowDate, filterText, limit) {
   for (var i = 0; i < (instances || []).length; i++) {
     var props = instances[i].properties || {};
     var title = extractTextProp(props.name) || 'Busy';
+    var titleLower = title.toLowerCase();
+    if (titleLower.indexOf('canceled:') === 0 || titleLower.indexOf('cancelled:') === 0) {
+      continue;
+    }
     var location = extractTextProp(props.location);
     var calName = extractTextProp(props.calendar);
     if (filterLower && calName.toLowerCase().indexOf(filterLower) === -1) {

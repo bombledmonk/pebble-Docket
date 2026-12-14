@@ -47,4 +47,14 @@ const next4 = selectNextEvent(ongoing, now, '');
 assert(next4);
 assert.strictEqual(formatEventTimeLabel(next4, now, false), 'NOW · 2:00 PM');
 
-console.log('All 4 phone calendar tests passed!');
+// 5. Outlook "Canceled:" / "Cancelled:" events are filtered out
+const withCanceled = [
+  makeInstance('Canceled: Old Sync', new Date(2026, 11, 13, 14, 15), new Date(2026, 11, 13, 14, 45), 'Work', false),
+  makeInstance('Cancelled: Another', new Date(2026, 11, 13, 14, 20), new Date(2026, 11, 13, 14, 50), 'Work', false),
+  makeInstance('Real Meeting', new Date(2026, 11, 13, 15, 0), new Date(2026, 11, 13, 15, 30), 'Work', false)
+];
+const next5 = selectNextEvent(withCanceled, now, '');
+assert(next5);
+assert.strictEqual(next5.title, 'Real Meeting');
+
+console.log('All 5 phone calendar tests passed!');

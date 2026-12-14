@@ -23,7 +23,8 @@
 #define SLOT_COUNT         4
 #define HOURLY_SLOTS       4
 #define GRAPH_BUCKETS      12
-#define OVERLAY_TIMEOUT_MS 10000
+#define OVERLAY_TIMEOUT_MS 8000
+#define FLICK_DEBOUNCE_MS  600
 
 // Weather icon codes sent from PebbleKit JS
 typedef enum {
@@ -281,13 +282,11 @@ static int s_calories_total           = -1;
 static bool s_quick_view_active       = false;
 static int s_minutes_since_sync       = 0;
 
-// Overlay & touch interaction state
+// Overlay & wrist-flick interaction state
 static OverlayType s_active_overlay   = OVERLAY_NONE;
 static AppTimer *s_overlay_timer      = NULL;
-static bool s_touch_subscribed        = false;
-static bool s_touch_down              = false;
-static int16_t s_touch_start_x        = 0;
-static int16_t s_touch_start_y        = 0;
+static bool s_flick_subscribed        = false;
+static uint64_t s_last_flick_ms       = 0;
 
 // Forward declarations
 static void close_overlay(bool haptic);
@@ -1268,85 +1267,50 @@ static void open_overlay(OverlayType type, bool haptic) {
   }
 }
 
-static OverlayType overlay_for_slot_type(int slot_type) {
-  switch (slot_type) {
-    case SLOT_SUN:
-    case SLOT_FEELS:
-    case SLOT_PRECIP:
-    case SLOT_WIND:
-      return OVERLAY_WEATHER;
-    case SLOT_STEPS:
-    case SLOT_HR:
-    case SLOT_SLEEP:
-    case SLOT_DISTANCE:
-    case SLOT_ACTIVE:
-    case SLOT_CALORIES:
-      return OVERLAY_HEALTH;
-    default:
-      return OVERLAY_NONE;
-  }
+static uint64_t now_epoch_ms(void) {
+  time_t sec = 0;
+  uint16_t ms = 0;
+  time_ms(&sec, &ms);
+  return ((uint64_t)sec * 1000ULL) + (uint64_t)ms;
 }
 
-static void touch_handler(const TouchEvent *event, void *context) {
-  if (!event || !s_touch_enabled) return;
+static void accel_tap_handler(AccelAxisType axis, int32_t direction) {
+  if (!s_touch_enabled || s_quick_view_active) return;
 
-  // Ignore unarmed/idle contact so sleeves or backlight taps don't open overlays
-  if (event->non_navigational) {
-    s_touch_down = false;
+  uint64_t now_ms = now_epoch_ms();
+  if (now_ms - s_last_flick_ms < FLICK_DEBOUNCE_MS) {
     return;
   }
+  s_last_flick_ms = now_ms;
 
-  if (event->type == TouchEvent_Touchdown) {
-    s_touch_down = true;
-    s_touch_start_x = event->x;
-    s_touch_start_y = event->y;
-    return;
-  }
-
-  if (event->type == TouchEvent_Liftoff && s_touch_down) {
-    s_touch_down = false;
-    int dx = abs((int)event->x - (int)s_touch_start_x);
-    int dy = abs((int)event->y - (int)s_touch_start_y);
-
-    // If an overlay is open, tap or swipe anywhere closes it cleanly
-    if (s_active_overlay != OVERLAY_NONE) {
-      close_overlay(true);
-      return;
-    }
-
-    // Require a clean tap (drift < 20px) to open an overlay from the main clock
-    if (dx >= 20 || dy >= 20) return;
-
-    int16_t tx = event->x;
-    int16_t ty = event->y;
-
-    // Top bar & Hero Clock (y < 82) is a safe no-op zone
-    if (ty < 82) return;
-
-    if (ty < 138) {
-      open_overlay(tx < 99 ? OVERLAY_WEATHER : OVERLAY_HEALTH, true);
-    } else if (ty < 170) {
-      int slot_idx = (tx < 99) ? 2 : 3;
-      OverlayType target = overlay_for_slot_type(s_slots[slot_idx]);
-      if (target != OVERLAY_NONE) {
-        open_overlay(target, true);
-      }
-    } else if (!s_quick_view_active) {
+  // Cycle cleanly: Main Clock -> Agenda -> Weather -> Health Graphs -> Main Clock
+  switch (s_active_overlay) {
+    case OVERLAY_NONE:
       open_overlay(OVERLAY_AGENDA, true);
-    }
+      break;
+    case OVERLAY_AGENDA:
+      open_overlay(OVERLAY_WEATHER, true);
+      break;
+    case OVERLAY_WEATHER:
+      open_overlay(OVERLAY_HEALTH, true);
+      break;
+    case OVERLAY_HEALTH:
+    default:
+      close_overlay(true);
+      break;
   }
 }
 
-static void sync_touch_subscription(void) {
-  if (s_touch_enabled && touch_service_is_enabled()) {
-    if (!s_touch_subscribed) {
-      touch_service_subscribe(touch_handler, NULL);
-      s_touch_subscribed = true;
+static void sync_flick_subscription(void) {
+  if (s_touch_enabled) {
+    if (!s_flick_subscribed) {
+      accel_tap_service_subscribe(accel_tap_handler);
+      s_flick_subscribed = true;
     }
   } else {
-    if (s_touch_subscribed) {
-      touch_service_unsubscribe();
-      s_touch_subscribed = false;
+    if (s_flick_subscribed) {
+      accel_tap_service_unsubscribe();
+      s_flick_subscribed = false;
     }
     close_overlay(false);
   }
@@ -1675,7 +1639,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if (touch_t) {
     s_touch_enabled = (touch_t->value->int32 != 0);
     persist_write_bool(PERSIST_KEY_TOUCH_ENABLED, s_touch_enabled);
-    sync_touch_subscription();
+    sync_flick_subscription();
   }
 
   // Dev/emulator helper to preview overlays directly
@@ -1874,14 +1838,14 @@ static void main_window_load(Window *window) {
   s_bt_connected = connection_service_peek_pebble_app_connection();
   update_health_metrics();
   unobstructed_change_handler(0, NULL);
-  sync_touch_subscription();
+  sync_flick_subscription();
 }
 
 static void main_window_unload(Window *window) {
   close_overlay(false);
-  if (s_touch_subscribed) {
-    touch_service_unsubscribe();
-    s_touch_subscribed = false;
+  if (s_flick_subscribed) {
+    accel_tap_service_unsubscribe();
+    s_flick_subscribed = false;
   }
   layer_destroy(s_overlay_layer);
   text_layer_destroy(s_date_layer);
@@ -1928,9 +1892,9 @@ static void init(void) {
 
 static void deinit(void) {
   close_overlay(false);
-  if (s_touch_subscribed) {
-    touch_service_unsubscribe();
-    s_touch_subscribed = false;
+  if (s_flick_subscribed) {
+    accel_tap_service_unsubscribe();
+    s_flick_subscribed = false;
   }
   tick_timer_service_unsubscribe();
   battery_state_service_unsubscribe();

@@ -92,9 +92,9 @@ module.exports = [
       {
         type: 'toggle',
         messageKey: 'TouchEnabled',
-        label: 'Tap-to-Expand Overlays',
+        label: 'Wrist-Flick Overlays',
         defaultValue: true,
-        description: 'Tap Weather, Steps/HR, or Calendar to expand details with a subtle haptic micro-tick. Turn off to save extra battery.'
+        description: 'Flick your wrist to cycle Agenda -> Weather -> Health Graphs with a subtle haptic micro-tick (auto-returns after 8s).'
       },
       {
         type: 'toggle',
