@@ -176,7 +176,7 @@ function fetchWeatherForCoords(lat, lon) {
           : 0;
       var sun = pickNextSunEvent(data.daily, use24h);
 
-      var subline = precip >= 20 ? (hi + '/' + lo + ' ' + precip + '%') : (hi + '° / ' + lo + '°');
+      var subline = precip >= 20 ? (hi + '/' + lo + ' ' + precip + '%') : (hi + '°/' + lo + '°');
 
       sendToWatch({
         WeatherTemp: temp,

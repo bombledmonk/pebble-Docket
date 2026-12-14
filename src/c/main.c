@@ -15,7 +15,7 @@
 
 #define SCREEN_W     200
 #define SCREEN_H     228
-#define PAD_X        10
+#define PAD_X        5
 #define THEME_COUNT  4
 #define SLOT_COUNT   4
 
@@ -637,43 +637,43 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
 
   // Top status bar: BT dot (left), optional Quiet Time moon (center-right), Battery (right)
   graphics_context_set_fill_color(ctx, s_bt_connected ? s_theme.weather : s_theme.bat_low);
-  graphics_fill_circle(ctx, GPoint(PAD_X + 4, 12), 3);
+  graphics_fill_circle(ctx, GPoint(PAD_X + 4, 11), 3);
 
   if (s_quiet_time) {
-    draw_quiet_time_moon(ctx, 118, 12);
+    draw_quiet_time_moon(ctx, 118, 11);
   }
 
-  draw_battery_icon(ctx, SCREEN_W - PAD_X - 24, 7, s_battery_pct, s_battery_charging);
+  draw_battery_icon(ctx, SCREEN_W - PAD_X - 24, 6, s_battery_pct, s_battery_charging);
 
-  // Horizontal dividers
+  // Horizontal dividers (tighter spacing, less wasted whitespace)
   graphics_context_set_stroke_color(ctx, s_theme.divider);
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(PAD_X, 24),  GPoint(SCREEN_W - PAD_X, 24));
-  graphics_draw_line(ctx, GPoint(PAD_X, 90),  GPoint(SCREEN_W - PAD_X, 90));
-  graphics_draw_line(ctx, GPoint(PAD_X, 142), GPoint(SCREEN_W - PAD_X, 142));
+  graphics_draw_line(ctx, GPoint(PAD_X, 22),  GPoint(SCREEN_W - PAD_X, 22));
+  graphics_draw_line(ctx, GPoint(PAD_X, 82),  GPoint(SCREEN_W - PAD_X, 82));
+  graphics_draw_line(ctx, GPoint(PAD_X, 138), GPoint(SCREEN_W - PAD_X, 138));
 
-  // Vertical axis divider at x = 104
-  graphics_draw_line(ctx, GPoint(104, 95), GPoint(104, 138));
+  // Vertical axis divider at x = 99
+  graphics_draw_line(ctx, GPoint(99, 86), GPoint(99, 134));
   if (s_slots[2] != SLOT_OFF && s_slots[3] != SLOT_OFF) {
-    graphics_draw_line(ctx, GPoint(104, 147), GPoint(104, 167));
+    graphics_draw_line(ctx, GPoint(99, 142), GPoint(99, 166));
   }
 
   // Left-upper Weather icon
-  draw_weather_icon(ctx, 22, 108, s_weather_icon);
+  draw_weather_icon(ctx, 18, 100, s_weather_icon);
 
   // 4 Configurable Slot icons
-  draw_slot_icon(ctx, s_slots[0], 116, 107);
-  draw_slot_icon(ctx, s_slots[1], 116, 129);
-  draw_slot_icon(ctx, s_slots[2], 19,  157);
-  draw_slot_icon(ctx, s_slots[3], 116, 157);
+  draw_slot_icon(ctx, s_slots[0], 111, 100);
+  draw_slot_icon(ctx, s_slots[1], 111, 125);
+  draw_slot_icon(ctx, s_slots[2], 14,  154);
+  draw_slot_icon(ctx, s_slots[3], 111, 154);
 
   // Bottom Calendar Appointment Card (hidden when Timeline Quick View is active)
   if (!s_quick_view_active) {
-    GRect card_rect = GRect(PAD_X, 173, SCREEN_W - (PAD_X * 2), 51);
+    GRect card_rect = GRect(PAD_X, 170, SCREEN_W - (PAD_X * 2), 55);
     graphics_context_set_fill_color(ctx, s_theme.card_bg);
     graphics_fill_rect(ctx, card_rect, 4, GCornersAll);
 
-    GRect header_rect = GRect(PAD_X, 173, SCREEN_W - (PAD_X * 2), 21);
+    GRect header_rect = GRect(PAD_X, 170, SCREEN_W - (PAD_X * 2), 21);
     graphics_context_set_fill_color(ctx, s_theme.cal_accent);
     graphics_fill_rect(ctx, header_rect, 4, GCornersTop);
   }
@@ -1033,46 +1033,46 @@ static void main_window_load(Window *window) {
 
   // Top Bar: Date (left) & Battery % (right) — matched 18px bold
   s_date_layer = make_text_layer(
-      GRect(PAD_X + 12, 1, 96, 20),
+      GRect(PAD_X + 11, 0, 100, 20),
       FONT_KEY_GOTHIC_18_BOLD, s_theme.text_muted, GTextAlignmentLeft, s_date_buf);
   s_battery_layer = make_text_layer(
-      GRect(SCREEN_W - PAD_X - 76, 1, 48, 20),
+      GRect(SCREEN_W - PAD_X - 75, 0, 48, 20),
       FONT_KEY_GOTHIC_18_BOLD, s_theme.text_muted, GTextAlignmentRight, s_battery_buf);
 
-  // Hero Digital Time (60px Emery LECO Bold)
+  // Hero Digital Time (60px Emery LECO Bold, tighter vertical padding)
   s_time_layer = make_text_layer(
-      GRect(0, 20, SCREEN_W, 66),
+      GRect(0, 15, SCREEN_W, 66),
       FONT_KEY_LECO_60_BOLD_NUMBERS_AM_PM, s_theme.text_main, GTextAlignmentCenter, s_time_buf);
 
-  // Left-Upper: Weather Temp + High-Contrast Bold Hi/Lo
+  // Left-Upper: 28px bold Weather Temp + 18px bold Hi/Lo
   s_temp_layer = make_text_layer(
-      GRect(40, 92, 62, 28),
-      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, s_temp_buf);
+      GRect(34, 82, 64, 32),
+      FONT_KEY_GOTHIC_28_BOLD, s_theme.text_main, GTextAlignmentLeft, s_temp_buf);
   s_cond_layer = make_text_layer(
-      GRect(PAD_X, 118, 92, 22),
+      GRect(PAD_X, 114, 92, 22),
       FONT_KEY_GOTHIC_18_BOLD, s_theme.weather, GTextAlignmentLeft, s_cond_buf);
 
-  // 4 Configurable Stat Slots (defaults: Steps, HR, Phone Battery, Sunrise/Sunset)
+  // 4 Configurable Stat Slots (bumped up to 28px / 24px bold!)
   s_slot_layers[0] = make_text_layer(
-      GRect(127, 92, 69, 28),
-      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
+      GRect(122, 82, 75, 32),
+      FONT_KEY_GOTHIC_28_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
   s_slot_layers[1] = make_text_layer(
-      GRect(127, 118, 69, 22),
-      FONT_KEY_GOTHIC_18_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
+      GRect(122, 110, 75, 28),
+      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
   s_slot_layers[2] = make_text_layer(
-      GRect(31, 141, 71, 28),
-      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
+      GRect(25, 136, 72, 32),
+      FONT_KEY_GOTHIC_28_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
   s_slot_layers[3] = make_text_layer(
-      GRect(127, 141, 69, 28),
-      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
+      GRect(122, 136, 75, 32),
+      FONT_KEY_GOTHIC_28_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
 
-  // Bottom Card: High-contrast header banner + appointment title
+  // Bottom Card: High-contrast header banner + large 24px bold appointment title
   s_cal_time_layer = make_text_layer(
-      GRect(PAD_X + 6, 171, SCREEN_W - (PAD_X * 2) - 12, 22),
+      GRect(PAD_X + 6, 168, SCREEN_W - (PAD_X * 2) - 12, 22),
       FONT_KEY_GOTHIC_18_BOLD, s_theme.cal_header_text, GTextAlignmentLeft, s_cal_time_buf);
   s_cal_title_layer = make_text_layer(
-      GRect(PAD_X + 6, 195, SCREEN_W - (PAD_X * 2) - 12, 26),
-      FONT_KEY_GOTHIC_18_BOLD, s_theme.card_title, GTextAlignmentLeft, s_cal_title_buf);
+      GRect(PAD_X + 6, 192, SCREEN_W - (PAD_X * 2) - 12, 30),
+      FONT_KEY_GOTHIC_24_BOLD, s_theme.card_title, GTextAlignmentLeft, s_cal_title_buf);
 
   layer_add_child(root, text_layer_get_layer(s_date_layer));
   layer_add_child(root, text_layer_get_layer(s_battery_layer));
