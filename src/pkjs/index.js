@@ -1,10 +1,9 @@
 // ============================================================================
 // Docket — PebbleKit JS companion script
-//   - Clay phone settings page (@rebble/clay)
-//   - Rich Open-Meteo weather (current + Hi/Lo + rain %, GPS or manual city)
-//   - Native Phone Calendar plugin (Pebble.subscribeToSource('calendar','event'))
-//     so Outlook / Android calendars sync directly with zero .ics URL needed,
-//     plus optional .ics URL override in settings.
+//   - Clay phone settings page (@rebble/clay) with 4 configurable stat slots
+//   - Rich Open-Meteo weather (current, feels-like, Hi/Lo, rain %, wind, sunrise/sunset)
+//   - Native Phone Battery plugin (phone/phone_state)
+//   - Native Phone Calendar plugin (calendar/event) + optional .ics URL override
 // ============================================================================
 
 var Clay = require('@rebble/clay');
@@ -15,6 +14,7 @@ var clay = new Clay(clayConfig, null, { autoHandleEvents: false });
 
 var STORAGE_KEY = 'pt2_dashboard_phone_settings_v1';
 var calendarSub = null;
+var phoneStateSub = null;
 var latestPluginInstances = null;
 
 function loadPhoneSettings() {
@@ -55,7 +55,7 @@ function mapWmoWeather(code) {
   if (code === 1 || code === 2) return { icon: 2, label: 'Partly' };
   if (code === 3 || code === 45 || code === 48) return { icon: 3, label: 'Cloudy' };
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { icon: 4, label: 'Rain' };
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { icon: 6, label: 'Snow' };
+  if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return { icon: 6, label: 'Snow' };
   if (code >= 95) return { icon: 5, label: 'Storm' };
   return { icon: 3, label: 'Cloudy' };
 }
@@ -72,22 +72,85 @@ function sendToWatch(payload) {
   );
 }
 
+// Parse Open-Meteo local ISO timestamp "YYYY-MM-DDTHH:MM" into a local Date
+function parseLocalIso(isoStr) {
+  if (!isoStr) return null;
+  var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(isoStr);
+  if (!m) return null;
+  return new Date(
+    parseInt(m[1], 10),
+    parseInt(m[2], 10) - 1,
+    parseInt(m[3], 10),
+    parseInt(m[4], 10),
+    parseInt(m[5], 10),
+    0
+  );
+}
+
+function formatCompactTime(d, use24h) {
+  var h = d.getHours();
+  var m = d.getMinutes();
+  var mm = m < 10 ? '0' + m : '' + m;
+  if (use24h) {
+    var hh = h < 10 ? '0' + h : '' + h;
+    return hh + ':' + mm;
+  }
+  var h12 = h % 12;
+  if (h12 === 0) h12 = 12;
+  return h12 + ':' + mm;
+}
+
+function pickNextSunEvent(daily, use24h) {
+  if (!daily || !daily.sunrise || !daily.sunset) {
+    return { label: '--:--', isRise: 1 };
+  }
+  var now = new Date();
+  var candidates = [];
+  for (var i = 0; i < daily.sunrise.length; i++) {
+    var sr = parseLocalIso(daily.sunrise[i]);
+    if (sr && sr.getTime() > now.getTime()) {
+      candidates.push({ date: sr, isRise: 1 });
+    }
+  }
+  for (var j = 0; j < daily.sunset.length; j++) {
+    var ss = parseLocalIso(daily.sunset[j]);
+    if (ss && ss.getTime() > now.getTime()) {
+      candidates.push({ date: ss, isRise: 0 });
+    }
+  }
+  candidates.sort(function (a, b) {
+    return a.date.getTime() - b.date.getTime();
+  });
+  if (candidates.length === 0) {
+    return { label: '--:--', isRise: 1 };
+  }
+  return {
+    label: formatCompactTime(candidates[0].date, use24h),
+    isRise: candidates[0].isRise
+  };
+}
+
 // ----------------------------------------------------------------------------
 // Rich Weather via Open-Meteo (no API key required)
 // ----------------------------------------------------------------------------
 function fetchWeatherForCoords(lat, lon) {
   var settings = loadPhoneSettings();
-  var unitParam = settings.TempUnit === 'C' ? 'celsius' : 'fahrenheit';
+  var isMetric = settings.TempUnit === 'C';
+  var unitParam = isMetric ? 'celsius' : 'fahrenheit';
+  var windParam = isMetric ? 'kmh' : 'mph';
+  var use24h = settings.Calendar24h === '24';
 
   var url =
     'https://api.open-meteo.com/v1/forecast?latitude=' +
     encodeURIComponent(lat) +
     '&longitude=' +
     encodeURIComponent(lon) +
-    '&current=temperature_2m,weather_code' +
-    '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
-    '&forecast_days=1&timezone=auto&temperature_unit=' +
-    unitParam;
+    '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m' +
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset' +
+    '&forecast_days=2&timezone=auto&temperature_unit=' +
+    unitParam +
+    '&wind_speed_unit=' +
+    windParam;
 
   var xhr = new XMLHttpRequest();
   xhr.onload = function () {
@@ -98,6 +161,12 @@ function fetchWeatherForCoords(lat, lon) {
     try {
       var data = JSON.parse(xhr.responseText);
       var temp = Math.round(data.current.temperature_2m);
+      var feels = data.current.apparent_temperature !== undefined
+        ? Math.round(data.current.apparent_temperature)
+        : temp;
+      var wind = data.current.wind_speed_10m !== undefined
+        ? Math.round(data.current.wind_speed_10m)
+        : 0;
       var mapped = mapWmoWeather(data.current.weather_code);
       var hi = data.daily && data.daily.temperature_2m_max ? Math.round(data.daily.temperature_2m_max[0]) : temp;
       var lo = data.daily && data.daily.temperature_2m_min ? Math.round(data.daily.temperature_2m_min[0]) : temp;
@@ -105,6 +174,7 @@ function fetchWeatherForCoords(lat, lon) {
         data.daily && data.daily.precipitation_probability_max
           ? Math.round(data.daily.precipitation_probability_max[0] || 0)
           : 0;
+      var sun = pickNextSunEvent(data.daily, use24h);
 
       var subline = precip >= 20 ? (hi + '/' + lo + ' ' + precip + '%') : (hi + '° / ' + lo + '°');
 
@@ -113,8 +183,13 @@ function fetchWeatherForCoords(lat, lon) {
         WeatherHigh: hi,
         WeatherLow: lo,
         WeatherPrecip: precip,
+        WeatherFeelsLike: feels,
+        WeatherWind: wind,
         WeatherCondition: subline,
-        WeatherIcon: mapped.icon
+        WeatherIcon: mapped.icon,
+        SunTime: sun.label,
+        SunIsRise: sun.isRise,
+        UseMetric: isMetric ? 1 : 0
       });
     } catch (e) {
       console.log('Weather parse error:', e);
@@ -175,10 +250,43 @@ function fetchWeather() {
 }
 
 // ----------------------------------------------------------------------------
-// Next Calendar Appointment:
-//   1. Native Phone Calendar plugin (Pebble.subscribeToSource('calendar','event'))
-//      — reads Android/Outlook calendars synced on the phone directly.
-//   2. Optional .ics / JSON URL override if configured in Clay settings.
+// Native Phone Battery Plugin (phone/phone_state)
+// ----------------------------------------------------------------------------
+function startPhoneStateSubscription() {
+  if (typeof Pebble.subscribeToSource !== 'function' || phoneStateSub) return;
+
+  try {
+    phoneStateSub = Pebble.subscribeToSource({
+      category: 'phone',
+      item: 'phone_state',
+      properties: ['battery_level'],
+      onData: function (envelope) {
+        var instances = envelope && envelope.instances ? envelope.instances : [];
+        if (instances.length === 0) return;
+        var props = instances[0].properties || {};
+        var batProp = props.battery_level;
+        var pct = null;
+        if (batProp && batProp.numericValue && batProp.numericValue.value !== undefined) {
+          pct = Math.round(Number(batProp.numericValue.value));
+        } else if (batProp && batProp.shortText && batProp.shortText.text) {
+          var parsed = parseInt(batProp.shortText.text, 10);
+          if (!isNaN(parsed)) pct = parsed;
+        }
+        if (pct !== null && pct >= 0 && pct <= 100) {
+          sendToWatch({ PhoneBattery: pct });
+        }
+      },
+      onError: function (err) {
+        console.log('Phone state plugin error:', JSON.stringify(err));
+      }
+    });
+  } catch (e) {
+    console.log('Failed to subscribe to phone state:', e);
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Next Calendar Appointment: Native Phone Calendar Plugin + .ics fallback
 // ----------------------------------------------------------------------------
 function extractTextProp(prop) {
   if (!prop) return '';
@@ -193,7 +301,6 @@ function extractTimestampMs(prop) {
   }
   var val = Number(prop.timestamp.value);
   if (isNaN(val)) return null;
-  // Built-in plugin returns Unix seconds; handle milliseconds defensively too
   return val < 1000000000000 ? val * 1000 : val;
 }
 
@@ -221,7 +328,6 @@ function pushNextFromPluginInstances(instances) {
       endMs = startMs + (allDay ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000);
     }
 
-    // Skip events that already ended, or started more than 10m ago (unless all-day today)
     if (endMs <= now.getTime()) continue;
     if (!allDay && startMs < cutoffStartMs) continue;
 
@@ -233,7 +339,6 @@ function pushNextFromPluginInstances(instances) {
     });
   }
 
-  // Prefer upcoming timed meetings over already-started all-day banners
   candidates.sort(function (a, b) {
     var aAllDayStarted = a.allDay && a.start.getTime() <= now.getTime();
     var bAllDayStarted = b.allDay && b.start.getTime() <= now.getTime();
@@ -273,7 +378,6 @@ function stopPhoneCalendarSubscription() {
 
 function startPhoneCalendarSubscription() {
   if (typeof Pebble.subscribeToSource !== 'function') {
-    console.log('Pebble.subscribeToSource not available in this mobile app');
     sendToWatch({
       CalendarTime: 'CALENDAR',
       CalendarTitle: 'Add .ics in settings'
@@ -289,9 +393,7 @@ function startPhoneCalendarSubscription() {
       item: 'event',
       properties: ['name', 'location', 'starts_at', 'ends_at', 'all_day', 'calendar'],
       onData: function (envelope) {
-        console.log('Phone calendar update received:', envelope && envelope.instances ? envelope.instances.length : 0, 'events');
         latestPluginInstances = (envelope && envelope.instances) ? envelope.instances : [];
-        // Only push if user hasn't switched to a custom .ics URL override
         if (!loadPhoneSettings().CalendarUrl) {
           pushNextFromPluginInstances(latestPluginInstances);
         }
@@ -317,7 +419,6 @@ function fetchCalendarFromUrl(url, use24h) {
   var xhr = new XMLHttpRequest();
   xhr.onload = function () {
     if (xhr.status !== 200) {
-      console.log('Calendar HTTP error:', xhr.status);
       sendToWatch({
         CalendarTime: 'CALENDAR ERR',
         CalendarTitle: 'HTTP ' + xhr.status
@@ -372,11 +473,9 @@ function fetchNextAppointment() {
     return;
   }
 
-  // Native phone calendar plugin (Outlook / Google / Android CalendarProvider)
   if (!calendarSub) {
     startPhoneCalendarSubscription();
   } else if (latestPluginInstances !== null) {
-    // Re-evaluate countdown labels ("IN 25M") with current clock
     pushNextFromPluginInstances(latestPluginInstances);
   }
 }
@@ -384,6 +483,7 @@ function fetchNextAppointment() {
 function refreshAll() {
   fetchWeather();
   fetchNextAppointment();
+  startPhoneStateSubscription();
 }
 
 // ----------------------------------------------------------------------------
@@ -416,12 +516,23 @@ Pebble.addEventListener('webviewclosed', function (e) {
   }
   savePhoneSettings(phoneSettings);
 
-  var watchPayload = {};
+  var watchPayload = {
+    UseMetric: phoneSettings.TempUnit === 'C' ? 1 : 0
+  };
   if (rawSettings.ColorTheme && rawSettings.ColorTheme.value !== undefined) {
     watchPayload.ColorTheme = parseInt(rawSettings.ColorTheme.value, 10) || 0;
   }
-  if (rawSettings.StepGoal && rawSettings.StepGoal.value !== undefined) {
-    watchPayload.StepGoal = parseInt(rawSettings.StepGoal.value, 10) || 10000;
+  if (rawSettings.Slot1 && rawSettings.Slot1.value !== undefined) {
+    watchPayload.Slot1 = parseInt(rawSettings.Slot1.value, 10);
+  }
+  if (rawSettings.Slot2 && rawSettings.Slot2.value !== undefined) {
+    watchPayload.Slot2 = parseInt(rawSettings.Slot2.value, 10);
+  }
+  if (rawSettings.Slot3 && rawSettings.Slot3.value !== undefined) {
+    watchPayload.Slot3 = parseInt(rawSettings.Slot3.value, 10);
+  }
+  if (rawSettings.Slot4 && rawSettings.Slot4.value !== undefined) {
+    watchPayload.Slot4 = parseInt(rawSettings.Slot4.value, 10);
   }
   if (rawSettings.BtVibe && rawSettings.BtVibe.value !== undefined) {
     watchPayload.BtVibe = rawSettings.BtVibe.value ? 1 : 0;
@@ -435,7 +546,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
 // Lifecycle
 // ----------------------------------------------------------------------------
 Pebble.addEventListener('ready', function () {
-  console.log('PebbleKit JS ready');
+  console.log('Docket PKJS ready');
   refreshAll();
 });
 

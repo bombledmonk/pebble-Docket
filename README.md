@@ -29,10 +29,10 @@ A high-contrast daily briefing watchface for the **Pebble Time 2 (`emery`, 200×
 - **Bold 60px LECO Clock:** Large, glanceable digital time (`FONT_KEY_LECO_60_BOLD_NUMBERS_AM_PM`, automatic 12h/24h).
 - **Clean Top Status Bar:** Matched 18px bold date & battery percentage, color-coded battery gauge, Bluetooth status dot, and Quiet Time crescent moon indicator.
 - **High-Contrast Weather (Open-Meteo, No API Key):** Current temperature, daily Hi/Lo (or rain % when ≥ 20%), and custom canvas-drawn weather icons via phone GPS or a manual city in settings.
-- **Daily Steps & Live Heart Rate:** Native Pebble Health step counter (`HealthMetricStepCount`) and 24px live optical BPM (`HealthMetricHeartRateBPM`).
-- **Next Calendar Appointment:** High-contrast inverted header banner + event title synced directly from your phone's calendars (including Outlook when *Sync calendars* is enabled on Android) via the Pebble app's built-in Calendar plugin, with an optional `.ics` iCal URL override and Timeline Quick View awareness.
+- **4 Configurable Stat Slots:** Customize the 4 icon+value slots (defaults: **Steps**, **Heart Rate**, **Phone Battery**, and **Next Sunrise/Sunset**) right from Clay settings — choose from **Steps**, **Heart Rate**, **Phone Battery**, **Next Sunrise/Sunset**, **Feels-Like Temp**, **Rain Chance (%)**, **Wind Speed**, **Last Night's Sleep**, **Distance Walked**, **Active Minutes**, **Calories Burned**, or **Off (Blank)**.
+- **High-Contrast Next Calendar Appointment:** Solid inverted header banner + event title synced directly from your phone's calendars (including Outlook when *Sync calendars* is enabled on Android) via the Pebble app's built-in Calendar plugin, with an optional `.ics` iCal URL override and Timeline Quick View awareness.
 - **Quiet Time Awareness:** Automatically suppresses Bluetooth-disconnect vibrations while Pebble Quiet Time is active.
-- **Phone Settings (`@rebble/clay`):** 4 high-contrast 64-color themes (*Midnight Cobalt*, *Paper Daylight*, *Forest Tactile*, *Retro Amber*), °F/°C, manual city, BT-disconnect alert toggle, calendar filter, and optional `.ics` feed URL.
+- **Phone Settings (`@rebble/clay`):** 4 high-contrast 64-color themes (*Midnight Cobalt*, *Paper Daylight*, *Forest Tactile*, *Retro Amber*), 4 configurable slot pickers, Imperial/Metric units (°F/mi/mph or °C/km/km/h), manual city, BT-disconnect alert toggle, calendar filter, and optional `.ics` feed URL.
 
 ## Project Structure
 - `package.json` — Pebble Manifest V2 config targeting `emery` with `@rebble/clay` and `Location`, `Internet`, `Calendar` permissions

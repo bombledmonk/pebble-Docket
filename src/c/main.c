@@ -5,18 +5,19 @@
 // ============================================================================
 // Docket — Pebble Time 2 (emery, 200x228, 64-color) Watchface
 // Features:
-//   - Digital time (12h/24h auto), Date, Battery + BT + Quiet Time moon
-//   - Rich Open-Meteo Weather (temp, Hi/Lo, rain %, custom vector icons)
-//   - Live Heart Rate (HealthMetricHeartRateBPM) & Daily Steps + Goal bar
-//   - Next Calendar Appointment (.ics sync) with Quick View awareness
-//   - Clay phone settings (4 themes, step goal, BT disconnect buzz, units, .ics)
+//   - Bold 60px LECO clock, matched 18px date & battery, Quiet Time moon
+//   - High-contrast Open-Meteo weather (temp, Hi/Lo, rain %, custom icons)
+//   - 4 fully configurable stat slots (Steps, HR, Phone Battery, Sunrise/Sunset,
+//     Feels-Like, Rain %, Wind, Sleep, Distance, Active Mins, Calories, or Off)
+//   - High-contrast Next Calendar Appointment card (Phone Calendar + .ics)
+//   - Clay settings with 4 high-contrast 64-color themes
 // ============================================================================
 
-#define SCREEN_W          200
-#define SCREEN_H          228
-#define PAD_X             10
-#define DEFAULT_STEP_GOAL 10000
-#define THEME_COUNT       4
+#define SCREEN_W     200
+#define SCREEN_H     228
+#define PAD_X        10
+#define THEME_COUNT  4
+#define SLOT_COUNT   4
 
 // Weather icon codes sent from PebbleKit JS
 typedef enum {
@@ -29,28 +30,54 @@ typedef enum {
   WEATHER_ICON_SNOW    = 6
 } WeatherIconCode;
 
+// Configurable slot metric types (matches src/pkjs/config.js)
+typedef enum {
+  SLOT_OFF       = 0,
+  SLOT_STEPS     = 1,
+  SLOT_HR        = 2,
+  SLOT_PHONE_BAT = 3,
+  SLOT_SUN       = 4,
+  SLOT_FEELS     = 5,
+  SLOT_PRECIP    = 6,
+  SLOT_WIND      = 7,
+  SLOT_SLEEP     = 8,
+  SLOT_DISTANCE  = 9,
+  SLOT_ACTIVE    = 10,
+  SLOT_CALORIES  = 11
+} SlotType;
+
 // Persistent storage keys
 enum {
-  PERSIST_KEY_WEATHER_TEMP = 1,
-  PERSIST_KEY_WEATHER_COND = 2,
-  PERSIST_KEY_WEATHER_ICON = 3,
-  PERSIST_KEY_CAL_TIME     = 4,
-  PERSIST_KEY_CAL_TITLE    = 5,
-  PERSIST_KEY_COLOR_THEME  = 6,
-  PERSIST_KEY_STEP_GOAL    = 7,
-  PERSIST_KEY_BT_VIBE      = 8
+  PERSIST_KEY_WEATHER_TEMP  = 1,
+  PERSIST_KEY_WEATHER_COND  = 2,
+  PERSIST_KEY_WEATHER_ICON  = 3,
+  PERSIST_KEY_CAL_TIME      = 4,
+  PERSIST_KEY_CAL_TITLE     = 5,
+  PERSIST_KEY_COLOR_THEME   = 6,
+  PERSIST_KEY_BT_VIBE       = 8,
+  PERSIST_KEY_SLOT_1        = 9,
+  PERSIST_KEY_SLOT_2        = 10,
+  PERSIST_KEY_SLOT_3        = 11,
+  PERSIST_KEY_SLOT_4        = 12,
+  PERSIST_KEY_PHONE_BAT     = 13,
+  PERSIST_KEY_SUN_TIME      = 14,
+  PERSIST_KEY_SUN_IS_RISE   = 15,
+  PERSIST_KEY_WEATHER_FEELS = 16,
+  PERSIST_KEY_WEATHER_WIND  = 17,
+  PERSIST_KEY_WEATHER_RAIN  = 18,
+  PERSIST_KEY_USE_METRIC    = 19
 };
 
-// Pebble 64-color theme palette
+// Pebble 64-color high-contrast theme palette
 typedef struct {
   GColor bg;
   GColor text_main;
   GColor text_muted;
   GColor divider;
   GColor weather;
+  GColor sun;
   GColor hr;
   GColor steps;
-  GColor steps_track;
   GColor card_bg;
   GColor card_title;
   GColor cal_accent;
@@ -71,9 +98,9 @@ static ThemePalette get_theme_palette(int index) {
         .text_muted      = GColorBlack,
         .divider         = GColorDarkGray,
         .weather         = GColorDukeBlue,
+        .sun             = GColorOrange,
         .hr              = GColorDarkCandyAppleRed,
         .steps           = GColorDarkGreen,
-        .steps_track     = GColorLightGray,
         .card_bg         = GColorPastelYellow,
         .card_title      = GColorBlack,
         .cal_accent      = GColorDukeBlue,
@@ -91,9 +118,9 @@ static ThemePalette get_theme_palette(int index) {
         .text_muted      = GColorWhite,
         .divider         = GColorIslamicGreen,
         .weather         = GColorElectricBlue,
+        .sun             = GColorYellow,
         .hr              = GColorSunsetOrange,
         .steps           = GColorBrightGreen,
-        .steps_track     = GColorDarkGreen,
         .card_bg         = GColorDarkGreen,
         .card_title      = GColorWhite,
         .cal_accent      = GColorYellow,
@@ -111,9 +138,9 @@ static ThemePalette get_theme_palette(int index) {
         .text_muted      = GColorChromeYellow,
         .divider         = GColorOrange,
         .weather         = GColorWhite,
+        .sun             = GColorYellow,
         .hr              = GColorSunsetOrange,
         .steps           = GColorSpringBud,
-        .steps_track     = GColorBulgarianRose,
         .card_bg         = GColorBulgarianRose,
         .card_title      = GColorWhite,
         .cal_accent      = GColorYellow,
@@ -132,9 +159,9 @@ static ThemePalette get_theme_palette(int index) {
         .text_muted      = GColorWhite,
         .divider         = GColorLightGray,
         .weather         = GColorElectricBlue,
+        .sun             = GColorYellow,
         .hr              = GColorSunsetOrange,
         .steps           = GColorBrightGreen,
-        .steps_track     = GColorDarkGray,
         .card_bg         = GColorOxfordBlue,
         .card_title      = GColorWhite,
         .cal_accent      = GColorYellow,
@@ -156,37 +183,48 @@ static TextLayer *s_battery_layer;
 static TextLayer *s_time_layer;
 static TextLayer *s_temp_layer;
 static TextLayer *s_cond_layer;
-static TextLayer *s_steps_layer;
-static TextLayer *s_steps_label_layer;
-static TextLayer *s_hr_layer;
+static TextLayer *s_slot_layers[SLOT_COUNT];
 static TextLayer *s_cal_time_layer;
 static TextLayer *s_cal_title_layer;
 
-// State buffers
-static char s_time_buf[8]        = "00:00";
-static char s_date_buf[20]       = "FRI, DEC 11";
-static char s_battery_buf[8]     = "100%";
-static char s_temp_buf[12]       = "--°";
-static char s_cond_buf[24]       = "--/--";
-static char s_hr_buf[16]         = "-- BPM";
-static char s_steps_buf[12]      = "0";
-static char s_cal_time_buf[24]   = "CALENDAR";
-static char s_cal_title_buf[48]  = "Syncing calendar...";
+// State text buffers
+static char s_time_buf[8]             = "00:00";
+static char s_date_buf[20]            = "FRI, DEC 11";
+static char s_battery_buf[8]          = "100%";
+static char s_temp_buf[12]            = "--°";
+static char s_cond_buf[24]            = "--/--";
+static char s_slot_bufs[SLOT_COUNT][16];
+static char s_sun_time_buf[12]        = "--:--";
+static char s_cal_time_buf[24]        = "CALENDAR";
+static char s_cal_title_buf[48]       = "Syncing calendar...";
 
-// Runtime state & user settings
-static int s_theme_index         = 0;
+// User settings & live metric values
+static int s_theme_index              = 0;
 static ThemePalette s_theme;
-static int s_step_goal           = DEFAULT_STEP_GOAL;
-static bool s_bt_vibe            = true;
-static bool s_quiet_time         = false;
+static int s_slots[SLOT_COUNT]        = { SLOT_STEPS, SLOT_HR, SLOT_PHONE_BAT, SLOT_SUN };
+static bool s_bt_vibe                 = true;
+static bool s_use_metric              = false;
+static bool s_quiet_time              = false;
 
-static int s_battery_pct         = 100;
-static bool s_battery_charging   = false;
-static bool s_bt_connected       = true;
-static int s_weather_icon        = WEATHER_ICON_CLEAR;
-static int s_steps_count         = 0;
-static bool s_quick_view_active  = false;
-static int s_minutes_since_sync  = 0;
+static int s_battery_pct              = 100;
+static bool s_battery_charging        = false;
+static bool s_bt_connected            = true;
+static int s_weather_icon             = WEATHER_ICON_CLEAR;
+static int s_weather_feels            = 999; // 999 = not loaded yet
+static int s_weather_wind             = -1;
+static int s_weather_precip           = -1;
+static int s_phone_battery            = -1;
+static bool s_sun_is_rise             = true;
+
+static int s_steps_count              = -1;
+static int s_hr_bpm                   = -1;
+static int s_sleep_minutes            = -1;
+static int s_distance_meters          = -1;
+static int s_active_minutes           = -1;
+static int s_calories_total           = -1;
+
+static bool s_quick_view_active       = false;
+static int s_minutes_since_sync       = 0;
 
 // ----------------------------------------------------------------------------
 // Helpers
@@ -199,11 +237,109 @@ static void request_phone_refresh(void) {
   }
 }
 
-static void format_steps(int steps, char *buf, size_t size) {
-  if (steps >= 1000) {
-    snprintf(buf, size, "%d,%03d", steps / 1000, steps % 1000);
+static void format_comma_int(int val, char *buf, size_t size) {
+  if (val >= 1000) {
+    snprintf(buf, size, "%d,%03d", val / 1000, val % 1000);
   } else {
-    snprintf(buf, size, "%d", steps);
+    snprintf(buf, size, "%d", val);
+  }
+}
+
+static void format_slot_value(int slot_type, char *buf, size_t size) {
+  switch (slot_type) {
+    case SLOT_STEPS:
+      if (s_steps_count >= 0) {
+        format_comma_int(s_steps_count, buf, size);
+      } else {
+        snprintf(buf, size, "--");
+      }
+      break;
+    case SLOT_HR:
+      if (s_hr_bpm > 0) {
+        snprintf(buf, size, "%d", s_hr_bpm);
+      } else {
+        snprintf(buf, size, "--");
+      }
+      break;
+    case SLOT_PHONE_BAT:
+      if (s_phone_battery >= 0) {
+        snprintf(buf, size, "%d%%", s_phone_battery);
+      } else {
+        snprintf(buf, size, "--%%");
+      }
+      break;
+    case SLOT_SUN:
+      snprintf(buf, size, "%s", s_sun_time_buf);
+      break;
+    case SLOT_FEELS:
+      if (s_weather_feels != 999) {
+        snprintf(buf, size, "%d°", s_weather_feels);
+      } else {
+        snprintf(buf, size, "--°");
+      }
+      break;
+    case SLOT_PRECIP:
+      if (s_weather_precip >= 0) {
+        snprintf(buf, size, "%d%%", s_weather_precip);
+      } else {
+        snprintf(buf, size, "--%%");
+      }
+      break;
+    case SLOT_WIND:
+      if (s_weather_wind >= 0) {
+        snprintf(buf, size, "%d%s", s_weather_wind, s_use_metric ? "k" : "m");
+      } else {
+        snprintf(buf, size, "--");
+      }
+      break;
+    case SLOT_SLEEP:
+      if (s_sleep_minutes > 0) {
+        snprintf(buf, size, "%dh%02d", s_sleep_minutes / 60, s_sleep_minutes % 60);
+      } else {
+        snprintf(buf, size, "--");
+      }
+      break;
+    case SLOT_DISTANCE:
+      if (s_distance_meters >= 0) {
+        // Tenths of a mile (160.934 m) or km (100 m) without floating point
+        int tenths = s_use_metric
+            ? (s_distance_meters / 100)
+            : ((s_distance_meters * 10) / 1609);
+        snprintf(buf, size, "%d.%d%s", tenths / 10, tenths % 10, s_use_metric ? "k" : "mi");
+      } else {
+        snprintf(buf, size, "--");
+      }
+      break;
+    case SLOT_ACTIVE:
+      if (s_active_minutes >= 0) {
+        snprintf(buf, size, "%dm", s_active_minutes);
+      } else {
+        snprintf(buf, size, "--");
+      }
+      break;
+    case SLOT_CALORIES:
+      if (s_calories_total > 0) {
+        format_comma_int(s_calories_total, buf, size);
+      } else {
+        snprintf(buf, size, "--");
+      }
+      break;
+    case SLOT_OFF:
+    default:
+      buf[0] = '\0';
+      break;
+  }
+}
+
+static void refresh_all_slots(void) {
+  for (int i = 0; i < SLOT_COUNT; i++) {
+    format_slot_value(s_slots[i], s_slot_bufs[i], sizeof(s_slot_bufs[i]));
+    if (s_slot_layers[i]) {
+      text_layer_set_text(s_slot_layers[i], s_slot_bufs[i]);
+    }
+  }
+  if (s_canvas_layer) {
+    layer_mark_dirty(s_canvas_layer);
   }
 }
 
@@ -213,19 +349,19 @@ static void apply_theme(void) {
   }
   s_theme = get_theme_palette(s_theme_index);
 
-  if (s_main_window) {
-    window_set_background_color(s_main_window, s_theme.bg);
-  }
+  if (s_main_window)     window_set_background_color(s_main_window, s_theme.bg);
   if (s_date_layer)      text_layer_set_text_color(s_date_layer, s_theme.text_muted);
   if (s_battery_layer)   text_layer_set_text_color(s_battery_layer, s_theme.text_muted);
   if (s_time_layer)      text_layer_set_text_color(s_time_layer, s_theme.text_main);
-  if (s_temp_layer)        text_layer_set_text_color(s_temp_layer, s_theme.text_main);
-  if (s_cond_layer)        text_layer_set_text_color(s_cond_layer, s_theme.weather);
-  if (s_steps_layer)       text_layer_set_text_color(s_steps_layer, s_theme.text_main);
-  if (s_steps_label_layer) text_layer_set_text_color(s_steps_label_layer, s_theme.steps);
-  if (s_hr_layer)          text_layer_set_text_color(s_hr_layer, s_theme.text_main);
-  if (s_cal_time_layer)    text_layer_set_text_color(s_cal_time_layer, s_theme.cal_header_text);
-  if (s_cal_title_layer)   text_layer_set_text_color(s_cal_title_layer, s_theme.card_title);
+  if (s_temp_layer)      text_layer_set_text_color(s_temp_layer, s_theme.text_main);
+  if (s_cond_layer)      text_layer_set_text_color(s_cond_layer, s_theme.weather);
+  for (int i = 0; i < SLOT_COUNT; i++) {
+    if (s_slot_layers[i]) {
+      text_layer_set_text_color(s_slot_layers[i], s_theme.text_main);
+    }
+  }
+  if (s_cal_time_layer)  text_layer_set_text_color(s_cal_time_layer, s_theme.cal_header_text);
+  if (s_cal_title_layer) text_layer_set_text_color(s_cal_title_layer, s_theme.card_title);
 
   if (s_canvas_layer) {
     layer_mark_dirty(s_canvas_layer);
@@ -233,10 +369,10 @@ static void apply_theme(void) {
 }
 
 // ----------------------------------------------------------------------------
-// Canvas drawing: Status icons, Quiet Time moon, Weather, Heart, Steps & Card
+// Canvas drawing: Status icons, Weather, Configurable Slot icons, Calendar Card
 // ----------------------------------------------------------------------------
 static void draw_quiet_time_moon(GContext *ctx, int cx, int cy) {
-  graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+  graphics_context_set_fill_color(ctx, s_theme.sun);
   graphics_fill_circle(ctx, GPoint(cx, cy), 5);
   graphics_context_set_fill_color(ctx, s_theme.bg);
   graphics_fill_circle(ctx, GPoint(cx + 3, cy - 2), 4);
@@ -271,9 +407,9 @@ static void draw_battery_icon(GContext *ctx, int x, int y, int pct, bool chargin
 static void draw_weather_icon(GContext *ctx, int cx, int cy, int icon_code) {
   switch (icon_code) {
     case WEATHER_ICON_CLEAR: {
-      graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+      graphics_context_set_fill_color(ctx, s_theme.sun);
       graphics_fill_circle(ctx, GPoint(cx, cy), 5);
-      graphics_context_set_stroke_color(ctx, s_theme.cal_accent);
+      graphics_context_set_stroke_color(ctx, s_theme.sun);
       graphics_context_set_stroke_width(ctx, 2);
       graphics_draw_line(ctx, GPoint(cx, cy - 10), GPoint(cx, cy - 7));
       graphics_draw_line(ctx, GPoint(cx, cy + 7),  GPoint(cx, cy + 10));
@@ -286,7 +422,7 @@ static void draw_weather_icon(GContext *ctx, int cx, int cy, int icon_code) {
       break;
     }
     case WEATHER_ICON_PARTLY: {
-      graphics_context_set_fill_color(ctx, s_theme.cal_accent);
+      graphics_context_set_fill_color(ctx, s_theme.sun);
       graphics_fill_circle(ctx, GPoint(cx + 5, cy - 5), 4);
       graphics_context_set_fill_color(ctx, s_theme.cloud);
       graphics_fill_circle(ctx, GPoint(cx - 4, cy + 2), 4);
@@ -304,7 +440,7 @@ static void draw_weather_icon(GContext *ctx, int cx, int cy, int icon_code) {
       graphics_fill_rect(ctx, GRect(cx - 5, cy - 2, 13, 4), 0, GCornerNone);
 
       if (icon_code == WEATHER_ICON_STORM) {
-        graphics_context_set_stroke_color(ctx, s_theme.cal_accent);
+        graphics_context_set_stroke_color(ctx, s_theme.sun);
         graphics_context_set_stroke_width(ctx, 2);
         graphics_draw_line(ctx, GPoint(cx + 2, cy + 2), GPoint(cx - 2, cy + 7));
         graphics_draw_line(ctx, GPoint(cx - 2, cy + 7), GPoint(cx + 3, cy + 7));
@@ -341,27 +477,155 @@ static void draw_weather_icon(GContext *ctx, int cx, int cy, int icon_code) {
   }
 }
 
-static void draw_heart_icon(GContext *ctx, int cx, int cy) {
-  graphics_context_set_fill_color(ctx, s_theme.hr);
-  graphics_fill_circle(ctx, GPoint(cx - 5, cy - 2), 5);
-  graphics_fill_circle(ctx, GPoint(cx + 5, cy - 2), 5);
-  GPoint tri_pts[3] = {
-    GPoint(cx - 10, cy - 1),
-    GPoint(cx + 10, cy - 1),
-    GPoint(cx,      cy + 10)
-  };
-  GPathInfo tri_info = { .num_points = 3, .points = tri_pts };
-  GPath *tri = gpath_create(&tri_info);
-  gpath_draw_filled(ctx, tri);
-  gpath_destroy(tri);
-}
-
-static void draw_steps_icon(GContext *ctx, int x, int y) {
-  graphics_context_set_fill_color(ctx, s_theme.steps);
-  graphics_fill_rect(ctx, GRect(x,     y,     4, 6), 2, GCornersAll);
-  graphics_fill_rect(ctx, GRect(x,     y + 7, 4, 3), 1, GCornersAll);
-  graphics_fill_rect(ctx, GRect(x + 6, y + 3, 4, 6), 2, GCornersAll);
-  graphics_fill_rect(ctx, GRect(x + 6, y + 10, 4, 3), 1, GCornersAll);
+static void draw_slot_icon(GContext *ctx, int slot_type, int cx, int cy) {
+  switch (slot_type) {
+    case SLOT_STEPS: {
+      graphics_context_set_fill_color(ctx, s_theme.steps);
+      graphics_fill_rect(ctx, GRect(cx - 5, cy - 6, 4, 6), 2, GCornersAll);
+      graphics_fill_rect(ctx, GRect(cx - 5, cy + 1, 4, 3), 1, GCornersAll);
+      graphics_fill_rect(ctx, GRect(cx + 1, cy - 3, 4, 6), 2, GCornersAll);
+      graphics_fill_rect(ctx, GRect(cx + 1, cy + 4, 4, 3), 1, GCornersAll);
+      break;
+    }
+    case SLOT_HR: {
+      graphics_context_set_fill_color(ctx, s_theme.hr);
+      graphics_fill_circle(ctx, GPoint(cx - 3, cy - 2), 4);
+      graphics_fill_circle(ctx, GPoint(cx + 3, cy - 2), 4);
+      GPoint tri_pts[3] = {
+        GPoint(cx - 7, cy - 1),
+        GPoint(cx + 7, cy - 1),
+        GPoint(cx,     cy + 7)
+      };
+      GPathInfo tri_info = { .num_points = 3, .points = tri_pts };
+      GPath *tri = gpath_create(&tri_info);
+      gpath_draw_filled(ctx, tri);
+      gpath_destroy(tri);
+      break;
+    }
+    case SLOT_PHONE_BAT: {
+      // Crisp mini smartphone outline + battery level fill
+      graphics_context_set_stroke_color(ctx, s_theme.weather);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_round_rect(ctx, GRect(cx - 5, cy - 7, 10, 15), 2);
+      // Tiny speaker slit & home dot
+      graphics_context_set_fill_color(ctx, s_theme.weather);
+      graphics_fill_rect(ctx, GRect(cx - 2, cy - 5, 4, 1), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(cx - 1, cy + 5, 2, 1), 0, GCornerNone);
+      // Inner charge bar
+      GColor fill = s_theme.bat_ok;
+      int pct = s_phone_battery >= 0 ? s_phone_battery : 50;
+      if (pct <= 20) fill = s_theme.bat_low;
+      else if (pct <= 40) fill = s_theme.bat_warn;
+      int h = (pct * 7) / 100;
+      if (h < 1 && pct > 0) h = 1;
+      graphics_context_set_fill_color(ctx, fill);
+      graphics_fill_rect(ctx, GRect(cx - 3, cy + 4 - h, 6, h), 0, GCornerNone);
+      break;
+    }
+    case SLOT_SUN: {
+      // Horizon line + half sun + up/down arrow
+      graphics_context_set_fill_color(ctx, s_theme.sun);
+      graphics_fill_circle(ctx, GPoint(cx, cy + 3), 4);
+      // Mask bottom half below horizon
+      graphics_context_set_fill_color(ctx, s_theme.bg);
+      graphics_fill_rect(ctx, GRect(cx - 6, cy + 4, 12, 5), 0, GCornerNone);
+      // Horizon line
+      graphics_context_set_stroke_color(ctx, s_theme.sun);
+      graphics_context_set_stroke_width(ctx, 2);
+      graphics_draw_line(ctx, GPoint(cx - 7, cy + 4), GPoint(cx + 7, cy + 4));
+      // Arrow above sun (up = sunrise, down = sunset)
+      graphics_draw_line(ctx, GPoint(cx, cy - 7), GPoint(cx, cy - 2));
+      if (s_sun_is_rise) {
+        graphics_draw_line(ctx, GPoint(cx - 3, cy - 4), GPoint(cx, cy - 7));
+        graphics_draw_line(ctx, GPoint(cx + 3, cy - 4), GPoint(cx, cy - 7));
+      } else {
+        graphics_draw_line(ctx, GPoint(cx - 3, cy - 5), GPoint(cx, cy - 2));
+        graphics_draw_line(ctx, GPoint(cx + 3, cy - 5), GPoint(cx, cy - 2));
+      }
+      break;
+    }
+    case SLOT_FEELS: {
+      // Thermometer
+      graphics_context_set_fill_color(ctx, s_theme.weather);
+      graphics_fill_circle(ctx, GPoint(cx, cy + 4), 4);
+      graphics_fill_rect(ctx, GRect(cx - 2, cy - 6, 4, 9), 2, GCornersTop);
+      graphics_context_set_fill_color(ctx, s_theme.hr);
+      graphics_fill_circle(ctx, GPoint(cx, cy + 4), 2);
+      graphics_fill_rect(ctx, GRect(cx - 1, cy - 2, 2, 5), 0, GCornerNone);
+      break;
+    }
+    case SLOT_PRECIP: {
+      // Raindrop
+      graphics_context_set_fill_color(ctx, s_theme.weather);
+      graphics_fill_circle(ctx, GPoint(cx, cy + 2), 5);
+      GPoint drop_pts[3] = {
+        GPoint(cx - 5, cy + 1),
+        GPoint(cx + 5, cy + 1),
+        GPoint(cx,     cy - 7)
+      };
+      GPathInfo drop_info = { .num_points = 3, .points = drop_pts };
+      GPath *drop = gpath_create(&drop_info);
+      gpath_draw_filled(ctx, drop);
+      gpath_destroy(drop);
+      break;
+    }
+    case SLOT_WIND: {
+      // Three clean breeze bars
+      graphics_context_set_stroke_color(ctx, s_theme.weather);
+      graphics_context_set_stroke_width(ctx, 2);
+      graphics_draw_line(ctx, GPoint(cx - 6, cy - 4), GPoint(cx + 4, cy - 4));
+      graphics_draw_line(ctx, GPoint(cx - 6, cy),     GPoint(cx + 6, cy));
+      graphics_draw_line(ctx, GPoint(cx - 4, cy + 4), GPoint(cx + 3, cy + 4));
+      break;
+    }
+    case SLOT_SLEEP: {
+      // Crescent moon
+      graphics_context_set_fill_color(ctx, s_theme.weather);
+      graphics_fill_circle(ctx, GPoint(cx, cy), 6);
+      graphics_context_set_fill_color(ctx, s_theme.bg);
+      graphics_fill_circle(ctx, GPoint(cx + 3, cy - 2), 5);
+      break;
+    }
+    case SLOT_DISTANCE: {
+      // Route markers + line
+      graphics_context_set_stroke_color(ctx, s_theme.steps);
+      graphics_context_set_stroke_width(ctx, 2);
+      graphics_draw_line(ctx, GPoint(cx - 4, cy + 4), GPoint(cx + 4, cy - 4));
+      graphics_context_set_fill_color(ctx, s_theme.steps);
+      graphics_fill_circle(ctx, GPoint(cx - 4, cy + 4), 2);
+      graphics_fill_circle(ctx, GPoint(cx + 4, cy - 4), 3);
+      break;
+    }
+    case SLOT_ACTIVE: {
+      // Lightning bolt
+      graphics_context_set_stroke_color(ctx, s_theme.sun);
+      graphics_context_set_stroke_width(ctx, 2);
+      graphics_draw_line(ctx, GPoint(cx + 2, cy - 7), GPoint(cx - 3, cy));
+      graphics_draw_line(ctx, GPoint(cx - 3, cy),     GPoint(cx + 3, cy));
+      graphics_draw_line(ctx, GPoint(cx + 3, cy),     GPoint(cx - 2, cy + 7));
+      break;
+    }
+    case SLOT_CALORIES: {
+      // Flame
+      graphics_context_set_fill_color(ctx, s_theme.hr);
+      graphics_fill_circle(ctx, GPoint(cx, cy + 2), 5);
+      GPoint flame_pts[3] = {
+        GPoint(cx - 5, cy + 1),
+        GPoint(cx + 5, cy + 1),
+        GPoint(cx,     cy - 7)
+      };
+      GPathInfo flame_info = { .num_points = 3, .points = flame_pts };
+      GPath *flame = gpath_create(&flame_info);
+      gpath_draw_filled(ctx, flame);
+      gpath_destroy(flame);
+      graphics_context_set_fill_color(ctx, s_theme.sun);
+      graphics_fill_circle(ctx, GPoint(cx, cy + 3), 2);
+      break;
+    }
+    case SLOT_OFF:
+    default:
+      break;
+  }
 }
 
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
@@ -388,22 +652,27 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   graphics_draw_line(ctx, GPoint(PAD_X, 90),  GPoint(SCREEN_W - PAD_X, 90));
   graphics_draw_line(ctx, GPoint(PAD_X, 142), GPoint(SCREEN_W - PAD_X, 142));
 
-  // Vertical divider between Weather (left) and Steps (right)
+  // Vertical axis divider at x = 104
   graphics_draw_line(ctx, GPoint(104, 95), GPoint(104, 138));
+  if (s_slots[2] != SLOT_OFF && s_slots[3] != SLOT_OFF) {
+    graphics_draw_line(ctx, GPoint(104, 147), GPoint(104, 167));
+  }
 
-  // Weather icon (left column), Steps footprint icon (right column), Heart icon (HR strip)
+  // Left-upper Weather icon
   draw_weather_icon(ctx, 22, 108, s_weather_icon);
-  draw_steps_icon(ctx, 111, 124);
-  draw_heart_icon(ctx, 22, 157);
+
+  // 4 Configurable Slot icons
+  draw_slot_icon(ctx, s_slots[0], 116, 107);
+  draw_slot_icon(ctx, s_slots[1], 116, 129);
+  draw_slot_icon(ctx, s_slots[2], 19,  157);
+  draw_slot_icon(ctx, s_slots[3], 116, 157);
 
   // Bottom Calendar Appointment Card (hidden when Timeline Quick View is active)
   if (!s_quick_view_active) {
-    // Card body
     GRect card_rect = GRect(PAD_X, 173, SCREEN_W - (PAD_X * 2), 51);
     graphics_context_set_fill_color(ctx, s_theme.card_bg);
     graphics_fill_rect(ctx, card_rect, 4, GCornersAll);
 
-    // High-contrast top header banner for event time / countdown
     GRect header_rect = GRect(PAD_X, 173, SCREEN_W - (PAD_X * 2), 21);
     graphics_context_set_fill_color(ctx, s_theme.cal_accent);
     graphics_fill_rect(ctx, header_rect, 4, GCornersTop);
@@ -443,7 +712,6 @@ static void update_time(struct tm *tick_time) {
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   update_time(tick_time);
 
-  // Refresh weather & calendar every 30 minutes
   s_minutes_since_sync++;
   if (s_minutes_since_sync >= 30) {
     s_minutes_since_sync = 0;
@@ -468,54 +736,77 @@ static void bt_handler(bool connected) {
   layer_mark_dirty(s_canvas_layer);
 }
 
-static void update_heart_rate(void) {
+static void update_health_metrics(void) {
 #ifdef PBL_HEALTH
   time_t now = time(NULL);
-  HealthServiceAccessibilityMask mask =
+  time_t day_start = time_start_of_today();
+
+  // Heart Rate (instantaneous metric)
+  HealthServiceAccessibilityMask hr_mask =
       health_service_metric_aggregate_averaged_accessible(
           HealthMetricHeartRateBPM, now, now,
           HealthAggregationAvg, HealthServiceTimeScopeOnce);
-  if (mask & HealthServiceAccessibilityMaskAvailable) {
+  if (hr_mask & HealthServiceAccessibilityMaskAvailable) {
     HealthValue bpm = health_service_peek_current_value(HealthMetricHeartRateBPM);
     if (bpm <= 0) {
       bpm = health_service_peek_current_value(HealthMetricHeartRateRawBPM);
     }
-    if (bpm > 0) {
-      snprintf(s_hr_buf, sizeof(s_hr_buf), "%d BPM", (int)bpm);
-      text_layer_set_text(s_hr_layer, s_hr_buf);
-      return;
-    }
+    s_hr_bpm = bpm > 0 ? (int)bpm : -1;
+  } else {
+    s_hr_bpm = -1;
   }
-#endif
-  snprintf(s_hr_buf, sizeof(s_hr_buf), "-- BPM");
-  text_layer_set_text(s_hr_layer, s_hr_buf);
-}
 
-static void update_steps(void) {
-#ifdef PBL_HEALTH
-  HealthServiceAccessibilityMask mask = health_service_metric_accessible(
-      HealthMetricStepCount, time_start_of_today(), time(NULL));
-  if (mask & HealthServiceAccessibilityMaskAvailable) {
+  // Steps today
+  if (health_service_metric_accessible(HealthMetricStepCount, day_start, now) &
+      HealthServiceAccessibilityMaskAvailable) {
     s_steps_count = (int)health_service_sum_today(HealthMetricStepCount);
-    format_steps(s_steps_count, s_steps_buf, sizeof(s_steps_buf));
-    text_layer_set_text(s_steps_layer, s_steps_buf);
-    layer_mark_dirty(s_canvas_layer);
-    return;
+  }
+
+  // Distance walked today (meters)
+  if (health_service_metric_accessible(HealthMetricWalkedDistanceMeters, day_start, now) &
+      HealthServiceAccessibilityMaskAvailable) {
+    s_distance_meters = (int)health_service_sum_today(HealthMetricWalkedDistanceMeters);
+  }
+
+  // Active minutes today
+  if (health_service_metric_accessible(HealthMetricActiveSeconds, day_start, now) &
+      HealthServiceAccessibilityMaskAvailable) {
+    s_active_minutes = (int)(health_service_sum_today(HealthMetricActiveSeconds) / 60);
+  }
+
+  // Sleep (last night / today)
+  if (health_service_metric_accessible(HealthMetricSleepSeconds, day_start, now) &
+      HealthServiceAccessibilityMaskAvailable) {
+    s_sleep_minutes = (int)(health_service_sum_today(HealthMetricSleepSeconds) / 60);
+  }
+
+  // Total calories (resting + active)
+  int total_kcal = 0;
+  bool has_kcal = false;
+  if (health_service_metric_accessible(HealthMetricRestingKCalories, day_start, now) &
+      HealthServiceAccessibilityMaskAvailable) {
+    total_kcal += (int)health_service_sum_today(HealthMetricRestingKCalories);
+    has_kcal = true;
+  }
+  if (health_service_metric_accessible(HealthMetricActiveKCalories, day_start, now) &
+      HealthServiceAccessibilityMaskAvailable) {
+    total_kcal += (int)health_service_sum_today(HealthMetricActiveKCalories);
+    has_kcal = true;
+  }
+  if (has_kcal) {
+    s_calories_total = total_kcal;
   }
 #endif
-  s_steps_count = 0;
-  snprintf(s_steps_buf, sizeof(s_steps_buf), "--");
-  text_layer_set_text(s_steps_layer, s_steps_buf);
-  layer_mark_dirty(s_canvas_layer);
+  refresh_all_slots();
 }
 
 #ifdef PBL_HEALTH
 static void health_handler(HealthEventType event, void *context) {
-  if (event == HealthEventHeartRateUpdate || event == HealthEventSignificantUpdate) {
-    update_heart_rate();
-  }
-  if (event == HealthEventMovementUpdate || event == HealthEventSignificantUpdate) {
-    update_steps();
+  if (event == HealthEventHeartRateUpdate ||
+      event == HealthEventMovementUpdate ||
+      event == HealthEventSleepUpdate ||
+      event == HealthEventSignificantUpdate) {
+    update_health_metrics();
   }
 }
 #endif
@@ -532,8 +823,12 @@ static void unobstructed_change_handler(AnimationProgress progress, void *contex
 }
 
 // ----------------------------------------------------------------------------
-// AppMessage handlers (Weather, Calendar, & Clay Settings)
+// AppMessage handlers (Weather, Phone Battery, Calendar, & Clay Settings)
 // ----------------------------------------------------------------------------
+static int clamp_slot(int v, int fallback) {
+  return (v >= SLOT_OFF && v <= SLOT_CALORIES) ? v : fallback;
+}
+
 static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   // Weather
   Tuple *temp_t = dict_find(iter, MESSAGE_KEY_WeatherTemp);
@@ -554,6 +849,48 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if (icon_t) {
     s_weather_icon = (int)icon_t->value->int32;
     persist_write_int(PERSIST_KEY_WEATHER_ICON, s_weather_icon);
+  }
+
+  Tuple *feels_t = dict_find(iter, MESSAGE_KEY_WeatherFeelsLike);
+  if (feels_t) {
+    s_weather_feels = (int)feels_t->value->int32;
+    persist_write_int(PERSIST_KEY_WEATHER_FEELS, s_weather_feels);
+  }
+
+  Tuple *wind_t = dict_find(iter, MESSAGE_KEY_WeatherWind);
+  if (wind_t) {
+    s_weather_wind = (int)wind_t->value->int32;
+    persist_write_int(PERSIST_KEY_WEATHER_WIND, s_weather_wind);
+  }
+
+  Tuple *precip_t = dict_find(iter, MESSAGE_KEY_WeatherPrecip);
+  if (precip_t) {
+    s_weather_precip = (int)precip_t->value->int32;
+    persist_write_int(PERSIST_KEY_WEATHER_RAIN, s_weather_precip);
+  }
+
+  Tuple *sun_time_t = dict_find(iter, MESSAGE_KEY_SunTime);
+  if (sun_time_t && sun_time_t->type == TUPLE_CSTRING) {
+    snprintf(s_sun_time_buf, sizeof(s_sun_time_buf), "%s", sun_time_t->value->cstring);
+    persist_write_string(PERSIST_KEY_SUN_TIME, s_sun_time_buf);
+  }
+
+  Tuple *sun_rise_t = dict_find(iter, MESSAGE_KEY_SunIsRise);
+  if (sun_rise_t) {
+    s_sun_is_rise = (sun_rise_t->value->int32 != 0);
+    persist_write_bool(PERSIST_KEY_SUN_IS_RISE, s_sun_is_rise);
+  }
+
+  Tuple *phone_bat_t = dict_find(iter, MESSAGE_KEY_PhoneBattery);
+  if (phone_bat_t) {
+    s_phone_battery = (int)phone_bat_t->value->int32;
+    persist_write_int(PERSIST_KEY_PHONE_BAT, s_phone_battery);
+  }
+
+  Tuple *metric_t = dict_find(iter, MESSAGE_KEY_UseMetric);
+  if (metric_t) {
+    s_use_metric = (metric_t->value->int32 != 0);
+    persist_write_bool(PERSIST_KEY_USE_METRIC, s_use_metric);
   }
 
   // Next Calendar Appointment
@@ -579,13 +916,25 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     apply_theme();
   }
 
-  Tuple *goal_t = dict_find(iter, MESSAGE_KEY_StepGoal);
-  if (goal_t) {
-    int new_goal = (int)goal_t->value->int32;
-    if (new_goal >= 1000 && new_goal <= 100000) {
-      s_step_goal = new_goal;
-      persist_write_int(PERSIST_KEY_STEP_GOAL, s_step_goal);
-    }
+  Tuple *slot1_t = dict_find(iter, MESSAGE_KEY_Slot1);
+  if (slot1_t) {
+    s_slots[0] = clamp_slot((int)slot1_t->value->int32, SLOT_STEPS);
+    persist_write_int(PERSIST_KEY_SLOT_1, s_slots[0]);
+  }
+  Tuple *slot2_t = dict_find(iter, MESSAGE_KEY_Slot2);
+  if (slot2_t) {
+    s_slots[1] = clamp_slot((int)slot2_t->value->int32, SLOT_HR);
+    persist_write_int(PERSIST_KEY_SLOT_2, s_slots[1]);
+  }
+  Tuple *slot3_t = dict_find(iter, MESSAGE_KEY_Slot3);
+  if (slot3_t) {
+    s_slots[2] = clamp_slot((int)slot3_t->value->int32, SLOT_PHONE_BAT);
+    persist_write_int(PERSIST_KEY_SLOT_3, s_slots[2]);
+  }
+  Tuple *slot4_t = dict_find(iter, MESSAGE_KEY_Slot4);
+  if (slot4_t) {
+    s_slots[3] = clamp_slot((int)slot4_t->value->int32, SLOT_SUN);
+    persist_write_int(PERSIST_KEY_SLOT_4, s_slots[3]);
   }
 
   Tuple *vibe_t = dict_find(iter, MESSAGE_KEY_BtVibe);
@@ -594,31 +943,57 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     persist_write_bool(PERSIST_KEY_BT_VIBE, s_bt_vibe);
   }
 
-  layer_mark_dirty(s_canvas_layer);
+  refresh_all_slots();
 }
 
 static void load_cached_data(void) {
   if (persist_exists(PERSIST_KEY_COLOR_THEME)) {
     s_theme_index = (int)persist_read_int(PERSIST_KEY_COLOR_THEME);
   }
-  if (persist_exists(PERSIST_KEY_STEP_GOAL)) {
-    int saved_goal = (int)persist_read_int(PERSIST_KEY_STEP_GOAL);
-    if (saved_goal >= 1000 && saved_goal <= 100000) {
-      s_step_goal = saved_goal;
-    }
-  }
   if (persist_exists(PERSIST_KEY_BT_VIBE)) {
     s_bt_vibe = persist_read_bool(PERSIST_KEY_BT_VIBE);
   }
+  if (persist_exists(PERSIST_KEY_USE_METRIC)) {
+    s_use_metric = persist_read_bool(PERSIST_KEY_USE_METRIC);
+  }
+  if (persist_exists(PERSIST_KEY_SLOT_1)) {
+    s_slots[0] = clamp_slot((int)persist_read_int(PERSIST_KEY_SLOT_1), SLOT_STEPS);
+  }
+  if (persist_exists(PERSIST_KEY_SLOT_2)) {
+    s_slots[1] = clamp_slot((int)persist_read_int(PERSIST_KEY_SLOT_2), SLOT_HR);
+  }
+  if (persist_exists(PERSIST_KEY_SLOT_3)) {
+    s_slots[2] = clamp_slot((int)persist_read_int(PERSIST_KEY_SLOT_3), SLOT_PHONE_BAT);
+  }
+  if (persist_exists(PERSIST_KEY_SLOT_4)) {
+    s_slots[3] = clamp_slot((int)persist_read_int(PERSIST_KEY_SLOT_4), SLOT_SUN);
+  }
   if (persist_exists(PERSIST_KEY_WEATHER_TEMP)) {
-    int cached_temp = (int)persist_read_int(PERSIST_KEY_WEATHER_TEMP);
-    snprintf(s_temp_buf, sizeof(s_temp_buf), "%d°", cached_temp);
+    snprintf(s_temp_buf, sizeof(s_temp_buf), "%d°", (int)persist_read_int(PERSIST_KEY_WEATHER_TEMP));
   }
   if (persist_exists(PERSIST_KEY_WEATHER_COND)) {
     persist_read_string(PERSIST_KEY_WEATHER_COND, s_cond_buf, sizeof(s_cond_buf));
   }
   if (persist_exists(PERSIST_KEY_WEATHER_ICON)) {
     s_weather_icon = (int)persist_read_int(PERSIST_KEY_WEATHER_ICON);
+  }
+  if (persist_exists(PERSIST_KEY_WEATHER_FEELS)) {
+    s_weather_feels = (int)persist_read_int(PERSIST_KEY_WEATHER_FEELS);
+  }
+  if (persist_exists(PERSIST_KEY_WEATHER_WIND)) {
+    s_weather_wind = (int)persist_read_int(PERSIST_KEY_WEATHER_WIND);
+  }
+  if (persist_exists(PERSIST_KEY_WEATHER_RAIN)) {
+    s_weather_precip = (int)persist_read_int(PERSIST_KEY_WEATHER_RAIN);
+  }
+  if (persist_exists(PERSIST_KEY_PHONE_BAT)) {
+    s_phone_battery = (int)persist_read_int(PERSIST_KEY_PHONE_BAT);
+  }
+  if (persist_exists(PERSIST_KEY_SUN_TIME)) {
+    persist_read_string(PERSIST_KEY_SUN_TIME, s_sun_time_buf, sizeof(s_sun_time_buf));
+  }
+  if (persist_exists(PERSIST_KEY_SUN_IS_RISE)) {
+    s_sun_is_rise = persist_read_bool(PERSIST_KEY_SUN_IS_RISE);
   }
   if (persist_exists(PERSIST_KEY_CAL_TIME)) {
     persist_read_string(PERSIST_KEY_CAL_TIME, s_cal_time_buf, sizeof(s_cal_time_buf));
@@ -669,7 +1044,7 @@ static void main_window_load(Window *window) {
       GRect(0, 20, SCREEN_W, 66),
       FONT_KEY_LECO_60_BOLD_NUMBERS_AM_PM, s_theme.text_main, GTextAlignmentCenter, s_time_buf);
 
-  // Left Data Column: Weather Temp + High-Contrast Bold Subline (Hi/Lo + Rain %)
+  // Left-Upper: Weather Temp + High-Contrast Bold Hi/Lo
   s_temp_layer = make_text_layer(
       GRect(40, 92, 62, 28),
       FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, s_temp_buf);
@@ -677,18 +1052,19 @@ static void main_window_load(Window *window) {
       GRect(PAD_X, 118, 92, 22),
       FONT_KEY_GOTHIC_18_BOLD, s_theme.weather, GTextAlignmentLeft, s_cond_buf);
 
-  // Right Data Column: Daily Steps (prominent, no progress bar)
-  s_steps_layer = make_text_layer(
-      GRect(110, 92, 84, 28),
-      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, s_steps_buf);
-  s_steps_label_layer = make_text_layer(
-      GRect(126, 118, 66, 22),
-      FONT_KEY_GOTHIC_18_BOLD, s_theme.steps, GTextAlignmentLeft, "STEPS");
-
-  // Middle Strip: Live Heart Rate (larger 24px bold beside heart icon)
-  s_hr_layer = make_text_layer(
-      GRect(38, 141, 152, 28),
-      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, s_hr_buf);
+  // 4 Configurable Stat Slots (defaults: Steps, HR, Phone Battery, Sunrise/Sunset)
+  s_slot_layers[0] = make_text_layer(
+      GRect(127, 92, 69, 28),
+      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
+  s_slot_layers[1] = make_text_layer(
+      GRect(127, 118, 69, 22),
+      FONT_KEY_GOTHIC_18_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
+  s_slot_layers[2] = make_text_layer(
+      GRect(31, 141, 71, 28),
+      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
+  s_slot_layers[3] = make_text_layer(
+      GRect(127, 141, 69, 28),
+      FONT_KEY_GOTHIC_24_BOLD, s_theme.text_main, GTextAlignmentLeft, "");
 
   // Bottom Card: High-contrast header banner + appointment title
   s_cal_time_layer = make_text_layer(
@@ -703,9 +1079,9 @@ static void main_window_load(Window *window) {
   layer_add_child(root, text_layer_get_layer(s_time_layer));
   layer_add_child(root, text_layer_get_layer(s_temp_layer));
   layer_add_child(root, text_layer_get_layer(s_cond_layer));
-  layer_add_child(root, text_layer_get_layer(s_steps_layer));
-  layer_add_child(root, text_layer_get_layer(s_steps_label_layer));
-  layer_add_child(root, text_layer_get_layer(s_hr_layer));
+  for (int i = 0; i < SLOT_COUNT; i++) {
+    layer_add_child(root, text_layer_get_layer(s_slot_layers[i]));
+  }
   layer_add_child(root, text_layer_get_layer(s_cal_time_layer));
   layer_add_child(root, text_layer_get_layer(s_cal_title_layer));
 
@@ -715,8 +1091,7 @@ static void main_window_load(Window *window) {
   update_time(localtime(&now));
   battery_handler(battery_state_service_peek());
   s_bt_connected = connection_service_peek_pebble_app_connection();
-  update_heart_rate();
-  update_steps();
+  update_health_metrics();
   unobstructed_change_handler(0, NULL);
 }
 
@@ -726,9 +1101,9 @@ static void main_window_unload(Window *window) {
   text_layer_destroy(s_time_layer);
   text_layer_destroy(s_temp_layer);
   text_layer_destroy(s_cond_layer);
-  text_layer_destroy(s_steps_layer);
-  text_layer_destroy(s_steps_label_layer);
-  text_layer_destroy(s_hr_layer);
+  for (int i = 0; i < SLOT_COUNT; i++) {
+    text_layer_destroy(s_slot_layers[i]);
+  }
   text_layer_destroy(s_cal_time_layer);
   text_layer_destroy(s_cal_title_layer);
   layer_destroy(s_canvas_layer);
