@@ -22,15 +22,17 @@ function extractTimestampMs(prop) {
   return val < 1000000000000 ? val * 1000 : val;
 }
 
-function selectNextEvent(instances, nowDate, filterText) {
+function selectUpcomingEvents(instances, nowDate, filterText, limit) {
   var now = nowDate || new Date();
   var cutoffStartMs = now.getTime() - 10 * 60 * 1000;
   var filterLower = (filterText || '').trim().toLowerCase();
+  var maxCount = limit || 3;
 
   var candidates = [];
   for (var i = 0; i < (instances || []).length; i++) {
     var props = instances[i].properties || {};
     var title = extractTextProp(props.name) || 'Busy';
+    var location = extractTextProp(props.location);
     var calName = extractTextProp(props.calendar);
     if (filterLower && calName.toLowerCase().indexOf(filterLower) === -1) {
       continue;
@@ -51,7 +53,8 @@ function selectNextEvent(instances, nowDate, filterText) {
       start: new Date(startMs),
       end: new Date(endMs),
       allDay: allDay,
-      title: title
+      title: title,
+      location: location
     });
   }
 
@@ -68,7 +71,12 @@ function selectNextEvent(instances, nowDate, filterText) {
     return (a.allDay ? 1 : 0) - (b.allDay ? 1 : 0);
   });
 
-  return candidates.length > 0 ? candidates[0] : null;
+  return candidates.slice(0, maxCount);
+}
+
+function selectNextEvent(instances, nowDate, filterText) {
+  var list = selectUpcomingEvents(instances, nowDate, filterText, 1);
+  return list.length > 0 ? list[0] : null;
 }
 
 function formatClockTime(d, use24h) {
@@ -83,6 +91,20 @@ function formatClockTime(d, use24h) {
   var h12 = h % 12;
   if (h12 === 0) h12 = 12;
   return h12 + ':' + mm + ' ' + suffix;
+}
+
+function formatShortClockTime(d, use24h) {
+  var h = d.getHours();
+  var m = d.getMinutes();
+  var mm = m < 10 ? '0' + m : '' + m;
+  if (use24h) {
+    var hh = h < 10 ? '0' + h : '' + h;
+    return hh + ':' + mm;
+  }
+  var suffix = h >= 12 ? 'P' : 'A';
+  var h12 = h % 12;
+  if (h12 === 0) h12 = 12;
+  return h12 + ':' + mm + suffix;
 }
 
 function formatEventTimeLabel(evt, nowDate, use24h) {
@@ -123,7 +145,15 @@ function formatEventTimeLabel(evt, nowDate, use24h) {
   return DAY_NAMES[evt.start.getDay()] + ' · ' + timeStr;
 }
 
+function formatEventRange(evt, nowDate, use24h) {
+  if (!evt) return '';
+  if (evt.allDay) return formatEventTimeLabel(evt, nowDate, use24h);
+  return formatShortClockTime(evt.start, use24h) + ' - ' + formatShortClockTime(evt.end, use24h);
+}
+
 module.exports = {
   selectNextEvent: selectNextEvent,
-  formatEventTimeLabel: formatEventTimeLabel
+  selectUpcomingEvents: selectUpcomingEvents,
+  formatEventTimeLabel: formatEventTimeLabel,
+  formatEventRange: formatEventRange
 };

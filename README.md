@@ -31,8 +31,32 @@ A high-contrast daily briefing watchface for the **Pebble Time 2 (`emery`, 200×
 - **High-Contrast Weather (Open-Meteo, No API Key):** Current temperature, daily Hi/Lo (or rain % when ≥ 20%), and custom canvas-drawn weather icons via phone GPS or a manual city in settings.
 - **4 Configurable Stat Slots:** Customize the 4 icon+value slots (defaults: **Steps**, **Heart Rate**, **Phone Battery**, and **Next Sunrise/Sunset**) right from Clay settings — choose from **Steps**, **Heart Rate**, **Phone Battery**, **Next Sunrise/Sunset**, **Feels-Like Temp**, **Rain Chance (%)**, **Wind Speed**, **Last Night's Sleep**, **Distance Walked**, **Active Minutes**, **Calories Burned**, or **Off (Blank)**.
 - **High-Contrast Next Calendar Appointment:** Solid inverted header banner + 24px bold event title synced directly from your phone's calendars (including Outlook when *Sync calendars* is enabled on Android) via the Pebble app's built-in Calendar plugin, with Timeline Quick View awareness.
-- **Quiet Time Awareness:** Automatically suppresses Bluetooth-disconnect vibrations while Pebble Quiet Time is active.
-- **Phone Settings (`@rebble/clay`):** 4 high-contrast 64-color themes (*Midnight Cobalt*, *Paper Daylight*, *Forest Tactile*, *Retro Amber*), 4 configurable slot pickers, Imperial/Metric units (°F/mi/mph or °C/km/km/h), manual city, BT-disconnect alert toggle, and optional calendar filter.
+- **Tap-to-Expand Overlays + Haptic Micro-Tick:** Tap **Weather**, **Steps/HR**, or **Calendar** (ignoring idle `non_navigational` touches and leaving the clock as a safe zone) to expand full-screen details with a crisp 15ms haptic micro-tick and 10-second auto-return (toggleable in Clay settings):
+  - **Weather:** Feels-like, wind, rain %, 4-checkpoint hourly forecast with scaled temperature bars, and sunrise/sunset.
+  - **Health:** On-watch 12-hour Steps bar chart and 6-hour Heart Rate sparkline (`min–max` BPM) from `HealthMinuteData`.
+  - **Agenda:** Next 3 upcoming appointments with full time range and meeting location/room.
+- **Quiet Time Awareness:** Automatically suppresses Bluetooth-disconnect vibrations and haptic micro-ticks while Pebble Quiet Time is active.
+- **Phone Settings (`@rebble/clay`):** 4 high-contrast 64-color themes (*Midnight Cobalt*, *Paper Daylight*, *Forest Tactile*, *Retro Amber*), 4 configurable slot pickers, Tap-to-Expand toggle, Imperial/Metric units (°F/mi/mph or °C/km/km/h), manual city, BT-disconnect alert toggle, and optional calendar filter.
+
+### Expanded Touch Overlays
+<p align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="assets/docket-overlay-weather.png" alt="Weather Forecast Overlay" width="170" /><br />
+        <sub><b>Tap Weather</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-overlay-health.png" alt="Steps and Heart Rate Graphs Overlay" width="170" /><br />
+        <sub><b>Tap Steps / HR</b></sub>
+      </td>
+      <td align="center">
+        <img src="assets/docket-overlay-agenda.png" alt="3-Event Agenda Overlay" width="170" /><br />
+        <sub><b>Tap Calendar</b></sub>
+      </td>
+    </tr>
+  </table>
+</p>
 
 ## Project Structure
 - `package.json` — Pebble Manifest V2 config targeting `emery` with `@rebble/clay` and `Location`, `Calendar`, and Open-Meteo `Internet` permissions

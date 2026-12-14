@@ -87,7 +87,14 @@ module.exports = [
     items: [
       {
         type: 'heading',
-        defaultValue: 'Alerts'
+        defaultValue: 'Interactions & Alerts'
+      },
+      {
+        type: 'toggle',
+        messageKey: 'TouchEnabled',
+        label: 'Tap-to-Expand Overlays',
+        defaultValue: true,
+        description: 'Tap Weather, Steps/HR, or Calendar to expand details with a subtle haptic micro-tick. Turn off to save extra battery.'
       },
       {
         type: 'toggle',
