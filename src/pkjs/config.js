@@ -87,14 +87,7 @@ module.exports = [
     items: [
       {
         type: 'heading',
-        defaultValue: 'Interactions & Alerts'
-      },
-      {
-        type: 'toggle',
-        messageKey: 'TouchEnabled',
-        label: 'Wrist-Flick Overlays',
-        defaultValue: true,
-        description: 'Flick your wrist to cycle Agenda -> Weather -> Health Graphs with a subtle haptic micro-tick (auto-returns after 8s).'
+        defaultValue: 'Alerts'
       },
       {
         type: 'toggle',

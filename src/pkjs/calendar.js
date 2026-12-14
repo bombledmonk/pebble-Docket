@@ -36,7 +36,6 @@ function selectUpcomingEvents(instances, nowDate, filterText, limit) {
     if (titleLower.indexOf('canceled:') === 0 || titleLower.indexOf('cancelled:') === 0) {
       continue;
     }
-    var location = extractTextProp(props.location);
     var calName = extractTextProp(props.calendar);
     if (filterLower && calName.toLowerCase().indexOf(filterLower) === -1) {
       continue;
@@ -57,8 +56,7 @@ function selectUpcomingEvents(instances, nowDate, filterText, limit) {
       start: new Date(startMs),
       end: new Date(endMs),
       allDay: allDay,
-      title: title,
-      location: location
+      title: title
     });
   }
 
@@ -95,20 +93,6 @@ function formatClockTime(d, use24h) {
   var h12 = h % 12;
   if (h12 === 0) h12 = 12;
   return h12 + ':' + mm + ' ' + suffix;
-}
-
-function formatShortClockTime(d, use24h) {
-  var h = d.getHours();
-  var m = d.getMinutes();
-  var mm = m < 10 ? '0' + m : '' + m;
-  if (use24h) {
-    var hh = h < 10 ? '0' + h : '' + h;
-    return hh + ':' + mm;
-  }
-  var suffix = h >= 12 ? 'P' : 'A';
-  var h12 = h % 12;
-  if (h12 === 0) h12 = 12;
-  return h12 + ':' + mm + suffix;
 }
 
 function formatEventTimeLabel(evt, nowDate, use24h) {
@@ -149,15 +133,8 @@ function formatEventTimeLabel(evt, nowDate, use24h) {
   return DAY_NAMES[evt.start.getDay()] + ' · ' + timeStr;
 }
 
-function formatEventRange(evt, nowDate, use24h) {
-  if (!evt) return '';
-  if (evt.allDay) return formatEventTimeLabel(evt, nowDate, use24h);
-  return formatShortClockTime(evt.start, use24h) + ' - ' + formatShortClockTime(evt.end, use24h);
-}
-
 module.exports = {
   selectNextEvent: selectNextEvent,
   selectUpcomingEvents: selectUpcomingEvents,
-  formatEventTimeLabel: formatEventTimeLabel,
-  formatEventRange: formatEventRange
+  formatEventTimeLabel: formatEventTimeLabel
 };
